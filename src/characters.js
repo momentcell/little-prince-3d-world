@@ -2,6 +2,7 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { mergeGeometries } from '../vendor/three/addons/utils/BufferGeometryUtils.js';
 import { LANDMARKS, groundPosition, seededRandom } from './config.js';
 import { addContactShadow } from './environment.js';
+import { HERO_MODELS, harmonizeHeroMaterials, loadHeroModel, mountModelDebug, selectHeroQuality } from './character-models.js';
 
 const sphere = new THREE.SphereGeometry(1, 13, 9);
 const faceted = new THREE.IcosahedronGeometry(1, 1);
@@ -103,16 +104,18 @@ function paperFolds(parent, panels, material) {
   parent.add(new THREE.Mesh(geometry, material));
 }
 
-function createScarf(parent, materials, environment) {
-  const collarShape = new THREE.TorusGeometry(.136, .031, 6, 24);
-  for (let index = 0; index < 3; index++) {
-    const wrap = new THREE.Mesh(collarShape, index === 1 ? materials.scarf : materials.scarfFold);
-    wrap.rotation.set(Math.PI / 2 + index * .06, -.17, .32);
-    wrap.scale.set(1.05 + index * .025, .86, 1);
-    wrap.position.set(.012, .547 + index * .023, .02);
-    parent.add(wrap);
+function createScarf(parent, materials, environment, { includeCollar = true } = {}) {
+  if (includeCollar) {
+    const collarShape = new THREE.TorusGeometry(.136, .031, 6, 24);
+    for (let index = 0; index < 3; index++) {
+      const wrap = new THREE.Mesh(collarShape, index === 1 ? materials.scarf : materials.scarfFold);
+      wrap.rotation.set(Math.PI / 2 + index * .06, -.17, .32);
+      wrap.scale.set(1.05 + index * .025, .86, 1);
+      wrap.position.set(.012, .547 + index * .023, .02);
+      parent.add(wrap);
+    }
+    oval(parent, materials.scarf, [.119, .567, .103], [.070, .048, .039], faceted);
   }
-  oval(parent, materials.scarf, [.119, .567, .103], [.070, .048, .039], faceted);
   const positions = [];
   const uv = [];
   const edges = [];
@@ -141,6 +144,7 @@ function createScarf(parent, materials, environment) {
       const t = THREE.MathUtils.lerp(from, to, row / segments);
       const [upper, lower, depth] = contour(t);
       const notch = THREE.MathUtils.smoothstep(t, .70, .97);
+      const join = includeCollar ? 0 : 1 - THREE.MathUtils.smoothstep(t, 0, .12);
       for (let column = 0; column <= across; column++) {
         const v = column / across;
         const half = branch > 0 ? .5 + .5 * v : .5 * v;
@@ -148,7 +152,9 @@ function createScarf(parent, materials, environment) {
         const seam = branch > 0 ? 1 - v : v;
         const fork = branch * notch * seam ** 1.45 * (upper - lower) * .49;
         const wave = Math.sin(full * Math.PI * 3 + t * 7) * .015 * Math.sin(full * Math.PI);
-        positions.push(.122 + t * .91, THREE.MathUtils.lerp(lower, upper, full) + fork, depth + wave);
+        const centerlineY = THREE.MathUtils.lerp(lower, upper, full);
+        const taper = join * ((upper + lower) * .5 - centerlineY) * .30;
+        positions.push(.122 + t * .91 - .047 * join, centerlineY + fork + taper, depth + wave - .018 * join);
         uv.push(t, full);
         const hemDistance = branch ? Math.min(branch > 0 ? 1 - v : v, seam + 1 - notch) : Math.min(v, 1 - v);
         edges.push(Math.min(hemDistance, (1 - t) * 1.7));
@@ -169,11 +175,15 @@ function createScarf(parent, materials, environment) {
   geometry.setIndex(indices);
   const time = { value: 0 };
   const wind = { value: 1 };
+  const baseTint = includeCollar ? new THREE.Color(.27, .084, .015) : new THREE.Color(0xc2782d);
+  const collarTint = includeCollar ? baseTint : new THREE.Color(0xa36325);
+  const collarHem = includeCollar ? new THREE.Color(.122, .036, .012) : collarTint.clone().multiplyScalar(.55);
   const material = new THREE.ShaderMaterial({
     side: THREE.DoubleSide,
     uniforms: {
       uTime: time, uWind: wind, uNight: environment.uNight,
       uPaper: environment.uPaper, uSunDirection: environment.uSunDirection,
+      uClothTint: { value: baseTint }, uCollarTint: { value: collarTint }, uCollarHem: { value: collarHem },
     },
     vertexShader: /* glsl */ `
       uniform float uTime;
@@ -199,6 +209,9 @@ function createScarf(parent, materials, environment) {
       uniform sampler2D uPaper;
       uniform vec3 uSunDirection;
       uniform float uNight;
+      uniform vec3 uClothTint;
+      uniform vec3 uCollarTint;
+      uniform vec3 uCollarHem;
       varying float vHem;
       varying vec2 vUv;
       varying vec3 vWorld;
@@ -209,8 +222,11 @@ function createScarf(parent, materials, environment) {
         float trans = smoothstep(.07,.9,vUv.x);
         trans *= .31+.69*max(0.0,dot(normalize(vWorld-cameraPosition),uSunDirection));
         float pleat = .80+.20*sin(vUv.y*17.0 + sin(7.4*vUv.x)*1.45);
-        vec3 amber = mix(vec3(.27,.084,.015),vec3(1.0,.54,.122),trans*.96);
-        vec3 col = mix(vec3(.122,.036,.012), amber * weave * pleat, edge);
+        float awayFromCollar = smoothstep(0.0,.25,vUv.x);
+        vec3 fabric = mix(uCollarTint,uClothTint,awayFromCollar);
+        vec3 amber = mix(fabric,vec3(1.0,.54,.122),trans*.96);
+        vec3 hemTint = mix(uCollarHem,vec3(.122,.036,.012),awayFromCollar);
+        vec3 col = mix(hemTint, amber * weave * pleat, edge);
         col += .015*vec3(1.0,.66,.31)*smoothstep(.024,.035,vHem)*(1.0-smoothstep(.039,.067,vHem));
         col = mix(col, col*vec3(.35,.31,.39)+vec3(.027,.035,.059),uNight);
         gl_FragColor = vec4(col,1.0);
@@ -219,7 +235,11 @@ function createScarf(parent, materials, environment) {
       }
     `,
   });
-  parent.add(new THREE.Mesh(geometry, material));
+  const cloth = new THREE.Mesh(geometry, material);
+  cloth.name = '风动围巾';
+  geometry.computeBoundingSphere();
+  geometry.boundingSphere.radius += .11;
+  parent.add(cloth);
   return (elapsed, strength) => {
     time.value = elapsed;
     wind.value = strength;
@@ -456,16 +476,149 @@ function makeFox(texture, uniforms) {
   };
 }
 
-export function createCharacters(scene, texture, environmentUniforms) {
-  const prince = makePrince(texture, environmentUniforms);
-  const fox = makeFox(texture, environmentUniforms);
-  scene.add(prince.root, fox.root);
+function releaseCharacter(root, paper, releaseTextures = false) {
+  root.removeFromParent();
+  const geometry = new Set();
+  const materials = new Set();
+  const textures = new Set();
+  root.traverse(node => {
+    if (!node.isMesh) return;
+    if (node.geometry !== sphere && node.geometry !== faceted) geometry.add(node.geometry);
+    for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+      materials.add(material);
+      if (releaseTextures) {
+        for (const value of Object.values(material)) {
+          if (value?.isTexture && value !== paper) textures.add(value);
+        }
+      }
+    }
+  });
+  for (const item of geometry) item.dispose();
+  for (const item of materials) item.dispose();
+  for (const item of textures) {
+    item.dispose();
+    item.image?.close?.();
+  }
+}
+
+export function createCharacters(scene, texture, environmentUniforms, maxAnisotropy, prepare) {
+  window.__HERO_READY = false;
+  const quality = selectHeroQuality();
+  const calibration = {
+    prince: { ...HERO_MODELS.prince, offset: [...HERO_MODELS.prince.offset], scarfAnchor: [...HERO_MODELS.prince.scarfAnchor] },
+    fox: { ...HERO_MODELS.fox, offset: [...HERO_MODELS.fox.offset] },
+  };
+  const actors = {
+    prince: { fallback: makePrince(texture, environmentUniforms) },
+    fox: { fallback: makeFox(texture, environmentUniforms) },
+  };
+  const motion = {
+    uHeroTime: { value: 0 },
+    uHeroWind: { value: 1 },
+    uHeroLook: { value: 0 },
+  };
+  scene.add(actors.prince.fallback.root, actors.fox.fallback.root);
   addContactShadow(scene, .42, .12, 1.01, .81, .53);
   addContactShadow(scene, -.28, .26, 1.07, .78, .51);
+
+  function moveActor(id, root, groundedModel) {
+    const place = LANDMARKS[id];
+    const config = calibration[id];
+    const [dx, dy, dz] = config.offset;
+    root.position.copy(groundPosition(place.x + dx, place.z + dz, dy + (groundedModel ? config.groundSink : 0)));
+    root.rotation.y = config.yawOffset;
+    root.scale.setScalar(config.scale);
+  }
+
+  function calibrate(id) {
+    const actor = actors[id];
+    if (!actor.slot) {
+      moveActor(id, actor.fallback.root, false);
+      return;
+    }
+    moveActor(id, actor.slot, true);
+    if (id === 'prince') {
+      const { scarfAnchor, scarfYaw, scarfScale } = calibration.prince;
+      actor.scarf.position.fromArray(scarfAnchor);
+      actor.scarf.rotation.y = scarfYaw;
+      actor.scarf.scale.setScalar(scarfScale);
+    }
+  }
+
+  async function replace(id) {
+    const actor = actors[id];
+    const config = calibration[id];
+    const slot = new THREE.Group();
+    let scarf;
+    let waveScarf;
+    try {
+      const model = await loadHeroModel(config, quality);
+      slot.add(model);
+      harmonizeHeroMaterials(model, id, config, texture, environmentUniforms, motion, maxAnisotropy);
+      if (id === 'prince') {
+        scarf = new THREE.Group();
+        scarf.name = '围巾挂点';
+        scarf.position.fromArray(config.scarfAnchor);
+        scarf.rotation.y = config.scarfYaw;
+        scarf.scale.setScalar(config.scarfScale);
+        waveScarf = createScarf(scarf, undefined, environmentUniforms, { includeCollar: false });
+        slot.add(scarf);
+      }
+      moveActor(id, slot, true);
+      await prepare?.(slot);
+    } catch {
+      releaseCharacter(slot, texture, true);
+      return false;
+    }
+
+    slot.name = actor.fallback.root.name;
+    slot.userData.heroQuality = quality;
+    Object.assign(actor, { slot, scarf, waveScarf });
+    calibrate(id);
+    actor.fallback.root.visible = false;
+    scene.add(slot);
+    releaseCharacter(actor.fallback.root, texture);
+    actor.fallback = undefined;
+    return true;
+  }
+
+  mountModelDebug(calibration, quality, calibrate);
+  const ready = Promise.all(Object.keys(actors).map(replace)).then(results => {
+    const replacedBoth = results.every(Boolean);
+    if (replacedBoth) {
+      sphere.dispose();
+      faceted.dispose();
+      window.__HERO_READY = true;
+    }
+    return replacedBoth;
+  });
+
   return {
+    ready,
     update(elapsed, wind, position) {
-      prince.update(elapsed, wind);
-      fox.update(elapsed, position);
+      const dt = Math.min(.12, Math.max(0, elapsed - motion.uHeroTime.value));
+      motion.uHeroTime.value = elapsed;
+      motion.uHeroWind.value = wind;
+      const { prince, fox } = actors;
+      prince.fallback?.update(elapsed, wind);
+      fox.fallback?.update(elapsed, position);
+      if (prince.scarf) {
+        const { scarfAnchor, scarfScale } = calibration.prince;
+        const neckHeight = (scarfAnchor[1] + .55 * scarfScale) / .88;
+        const breathWeight = THREE.MathUtils.smoothstep(neckHeight, .18, .50)
+          * (1 - THREE.MathUtils.smoothstep(neckHeight, .66, .90));
+        prince.scarf.position.y = scarfAnchor[1] + Math.sin(elapsed * 1.37) * .0042 * breathWeight;
+        prince.waveScarf(elapsed, wind);
+      }
+      if (fox.slot) {
+        const dx = position.x - fox.slot.position.x;
+        const dz = position.z - fox.slot.position.z;
+        const yaw = calibration.fox.yawOffset;
+        const localX = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+        const near = 1 - THREE.MathUtils.smoothstep(Math.hypot(dx, dz), .7, 4.9);
+        const tilt = -Math.tanh(localX / .98) * .14 * near;
+        motion.uHeroLook.value = THREE.MathUtils.damp(motion.uHeroLook.value, tilt, 6, dt);
+      }
     },
   };
 }

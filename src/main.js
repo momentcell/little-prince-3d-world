@@ -61,7 +61,17 @@ export function boot() {
   const paper = createPaperTexture();
   const environment = createEnvironment(scene, paper);
   const meadow = createMeadow(scene, environment.uniforms);
-  const characters = createCharacters(scene, paper, environment.uniforms);
+  const characters = createCharacters(scene, paper, environment.uniforms, renderer.capabilities.getMaxAnisotropy(),
+    async hero => {
+      await renderer.compileAsync(hero, camera, scene);
+      hero.traverse(node => {
+        if (!node.isMesh) return;
+        for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+          if (material.map) renderer.initTexture(material.map);
+        }
+      });
+      if (context.isContextLost()) throw new Error('Hero shader warm-up interrupted');
+    });
   const landmarks = createLandmarks(scene, paper, environment.uniforms);
   const audio = createAudio();
   const audioGestures = new AbortController();
@@ -144,6 +154,7 @@ export function boot() {
     onBegin: () => enter(false),
     onReturn: focusScene,
     onAspect: resize,
+    heroesReady: characters.ready,
     canStart: () => !contextLost && !interaction.isOpen && !player.isMovingCamera,
     announce,
     clearNotice,

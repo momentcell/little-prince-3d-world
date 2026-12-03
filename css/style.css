@@ -278,12 +278,52 @@ kbd {
 .cinema-aspects button:hover { color: var(--ivory); }
 .cinema-fade { position: absolute; inset: 0; z-index: 5; background: #090d13; pointer-events: none; }
 #world[data-cinema-playing], #world[data-cinema-playing] #scene { cursor: none; }
-#world[data-cinema-playing] :is(.topbar, .intro, .hud, .reticle, .interaction-prompt, .notice, .boundary, .touch-controls, .cinema-bar) {
+#world[data-cinema-playing] :is(.topbar, .intro, .hud, .reticle, .interaction-prompt, .notice, .boundary, .touch-controls, .cinema-bar, .model-debug) {
   visibility: hidden;
   pointer-events: none;
 }
 .letter-dialog[data-cinematic] :is(.letter-close, .letter-return, .letter-progress) { display: none; }
 .letter-dialog[data-cinematic] .letter-scroll { scrollbar-width: none; }
+
+.model-debug {
+  position: absolute;
+  z-index: 4;
+  inset: 4.55rem auto auto clamp(.75rem, 3vw, 3rem);
+  width: min(18.4rem, calc(100% - 1.5rem));
+  max-height: min(36rem, calc(100% - 10rem));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: .85rem;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #29271dec;
+  color: var(--ivory);
+  font-size: .875rem;
+}
+.model-debug h2 { margin-bottom: .7rem; font-size: .95rem; }
+.model-debug fieldset {
+  display: grid;
+  gap: .42rem;
+  min-inline-size: 0;
+  margin: 0 0 .75rem;
+  padding: .62rem .55rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.model-debug legend { padding-inline: .25rem; color: var(--gold); }
+.model-debug label { display: flex; align-items: center; justify-content: space-between; gap: .45rem; }
+.model-debug input, .model-debug textarea {
+  min-width: 0;
+  padding: .25rem .4rem;
+  color: var(--ivory);
+  background: #201f17;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  font: inherit;
+}
+.model-debug input { width: 6rem; }
+.model-debug textarea { width: 100%; min-height: 7rem; margin-top: .45rem; }
+.model-debug p:not(:empty) { margin-top: .45rem; color: var(--gold); }
 #world[data-cinema-aspect="vertical"] .hud { left: .85rem; right: .85rem; }
 #world[data-cinema-aspect="vertical"] .time-panel { bottom: 3.12rem; width: min(100%, 19rem); }
 #world[data-cinema-aspect="vertical"] .cinema-bar { bottom: 8.5rem; }

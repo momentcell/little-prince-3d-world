@@ -210,6 +210,10 @@ export function createSparkLayer(renderer, scene, getTerrainHeight) {
   }
 
   async function start(camera) {
+    if (!HTMLScriptElement.supports?.('importmap')) {
+      useFallback();
+      return;
+    }
     try {
       const { SparkRenderer, SplatMesh, PackedSplats, dyno } = await importSpark();
       if (fellBack) return;

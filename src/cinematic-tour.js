@@ -158,7 +158,7 @@ function prepareRecorder(capture, output, onInterrupted) {
 }
 
 export function createCinematicTour(world, camera, player, letterOverlay, {
-  getTime, setTime, onBegin, onReturn, onAspect, canStart, announce, clearNotice,
+  getTime, setTime, onBegin, onReturn, onAspect, canStart, announce, clearNotice, heroesReady,
 }) {
   const bar = document.getElementById('cinema-controls');
   const play = document.getElementById('cinema-play');
@@ -171,11 +171,15 @@ export function createCinematicTour(world, camera, player, letterOverlay, {
   let enabled = new URLSearchParams(location.search).get('cinema') === '1';
   let aspect = 'full';
   let choosing = false;
+  let waitingForHeroes = true;
   let run;
 
   function updateBar() {
     bar.hidden = !enabled || Boolean(run);
-    for (const button of [play, record, ...aspectButtons]) button.disabled = choosing;
+    const waiting = choosing || waitingForHeroes;
+    play.disabled = record.disabled = waiting;
+    for (const button of aspectButtons) button.disabled = choosing;
+    bar.setAttribute('aria-busy', String(waiting));
   }
 
   function changeAspect(next) {
@@ -227,7 +231,7 @@ export function createCinematicTour(world, camera, player, letterOverlay, {
   }
 
   async function recordTour() {
-    if (run || choosing || !canStart()) return;
+    if (run || choosing || waitingForHeroes || !canStart()) return;
     if (!navigator.mediaDevices?.getDisplayMedia || typeof MediaRecorder === 'undefined') {
       announce(CAPTURE_HINT, 6400);
       return;
@@ -320,7 +324,7 @@ export function createCinematicTour(world, camera, player, letterOverlay, {
     if (elapsed >= DURATION) run.endPainted = true;
   }
 
-  play.addEventListener('click', () => { if (!run && !choosing && canStart()) start(); });
+  play.addEventListener('click', () => { if (!play.disabled && !run && canStart()) start(); });
   record.addEventListener('click', recordTour);
   for (const button of aspectButtons) {
     button.addEventListener('click', () => changeAspect(button.dataset.cinemaAspect));
@@ -343,6 +347,10 @@ export function createCinematicTour(world, camera, player, letterOverlay, {
   }, { capture: true });
   window.addEventListener('pagehide', () => run?.recorder?.stop(false));
   updateBar();
+  void heroesReady.then(() => {
+    waitingForHeroes = false;
+    updateBar();
+  });
 
   return { step, stop: finish, get isPlaying() { return Boolean(run); } };
 }

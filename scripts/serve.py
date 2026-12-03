@@ -19,6 +19,8 @@ class MeadowHandler(SimpleHTTPRequestHandler):
         ".js": "application/javascript; charset=utf-8",
         ".mjs": "application/javascript; charset=utf-8",
         ".wasm": "application/wasm",
+        ".glb": "model/gltf-binary",
+        ".gltf": "model/gltf+json",
         ".spz": "application/octet-stream",
         ".ply": "application/octet-stream",
         ".splat": "application/octet-stream",

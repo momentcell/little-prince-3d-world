@@ -4,6 +4,7 @@ __pycache__/
 Thumbs.db
 dist/
 media/
+tripo-refs/
 PLAN*.md
 *.mp4
 *.webm
