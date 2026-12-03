@@ -1,5 +1,5 @@
-import * as THREE from 'three';
-import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+import * as THREE from '../vendor/three/three.module.min.js';
+import { PointerLockControls } from '../vendor/three/addons/controls/PointerLockControls.js';
 import { CLASSIC_VIEW, LANDMARKS, WALK_RADIUS, getTerrainHeight, groundPosition } from './config.js';
 
 const movementKeys = new Set([

@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
-RUNTIME_DIRECTORIES = ("css", "src", "assets")
+RUNTIME_DIRECTORIES = ("css", "src", "assets", "vendor")
 IGNORED = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", "Thumbs.db", "desktop.ini")
 
 

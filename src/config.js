@@ -1,4 +1,4 @@
-import { Color, Vector3 } from 'three';
+import { Color, Vector3 } from '../vendor/three/three.module.min.js';
 
 export const SUNSET_POSITION = new Vector3(-6, 14, -90);
 export const WALK_RADIUS = 58;

@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/three.module.min.js';
 import { LANDMARKS, seededRandom } from './config.js';
 
 const GROUPS = { mist: 0, cloud: 1, pollen: 2, firefly: 3 };

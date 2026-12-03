@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from '../vendor/three/three.module.min.js';
 import { DEFAULT_TIME, describeTime, getTerrainHeight } from './config.js';
 import { createEnvironment, createPaperTexture } from './environment.js';
 import { createMeadow } from './meadow.js';
@@ -47,7 +47,8 @@ export function boot() {
     noticeTimer = setTimeout(() => { notice.hidden = true; }, milliseconds);
   }
 
-  const context = canvas.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'high-performance' });
+  const context = canvas.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'high-performance' })
+    || canvas.getContext('webgl2', { alpha: false });
   if (!context) throw new Error('webgl');
   const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: false, antialias: true });
   renderer.outputColorSpace = THREE.SRGBColorSpace;

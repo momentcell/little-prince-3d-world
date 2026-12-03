@@ -16,8 +16,8 @@
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+        "three": "./vendor/three/three.module.min.js",
+        "three/addons/": "./vendor/three/addons/",
         "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"
       }
     }
@@ -131,6 +131,7 @@
     const start = document.querySelector('#begin');
     const error = document.querySelector('#startup-error');
     import('./src/main.js').then(({ boot }) => boot()).catch((reason) => {
+      console.error(reason);
       start.replaceChildren('重试载入麦田');
       start.disabled = false;
       start.addEventListener('click', () => location.reload(), { once: true });

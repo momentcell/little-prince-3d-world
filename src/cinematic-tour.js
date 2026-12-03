@@ -1,4 +1,4 @@
-import { CatmullRomCurve3, MathUtils, Vector3 } from 'three';
+import { CatmullRomCurve3, MathUtils, Vector3 } from '../vendor/three/three.module.min.js';
 import { DEFAULT_TIME, LIGHTING, getTerrainHeight } from './config.js';
 
 const DURATION = 50;
