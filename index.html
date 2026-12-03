@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2a2a21">
+  <meta name="description" content="在小王子与小狐狸身旁，从金色麦田漫步到星夜。">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://momentcell.github.io/little-prince-3d-world/">
+  <meta property="og:title" content="我们都是小狐狸 · 麦田漫步">
+  <meta property="og:description" content="穿过金色麦田，与小王子和小狐狸一起看日落，拆开一封来自远方旅人的信。">
+  <meta property="og:image" content="https://momentcell.github.io/little-prince-3d-world/assets/reference.jpg">
+  <title>小王子与小狐狸 · 麦田漫步</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./css/style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+        "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main id="world" aria-label="小王子与小狐狸的麦田">
+    <canvas id="scene" aria-label="可漫步的三维麦田"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+    <header class="topbar">
+      <button class="wordmark" id="guide" type="button" aria-label="打开漫步指南">
+        <span class="star-mark" aria-hidden="true">✦</span>
+        <span>B612 <span class="wordmark-divider"></span> 麦田漫步</span>
+      </button>
+    </header>
+
+    <section class="intro" id="intro" aria-labelledby="title">
+      <div class="intro-rule" aria-hidden="true"><span></span>✦</div>
+      <h1 id="title">小王子<span>与小狐狸</span></h1>
+      <p class="intro-description">穿过金色麦田，去听风吹来的故事。</p>
+      <button id="begin" type="button" class="start-button" disabled>正在铺开麦田<span aria-hidden="true">✧</span></button>
+      <p class="intro-keys desktop-only"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动 <span class="tiny-dot"></span> 鼠标或拖动环顾</p>
+      <p class="intro-keys touch-only">方向键移动 · 拖动场景环顾</p>
+      <p id="startup-error" class="startup-error" role="alert" hidden></p>
+    </section>
+
+    <div class="reticle" id="reticle" aria-hidden="true" hidden></div>
+    <button type="button" class="interaction-prompt" id="interaction-prompt" hidden><kbd>E</kbd><span></span></button>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <p id="boundary" class="boundary" hidden>麦田的尽头，风把你轻轻吹回山坡。</p>
+
+    <div class="touch-controls" id="touch-controls" hidden>
+      <div class="d-pad" aria-label="移动">
+        <button type="button" data-move="KeyW" aria-label="前进">↑</button>
+        <button type="button" data-move="KeyA" aria-label="左移">←</button>
+        <button type="button" data-move="KeyS" aria-label="后退">↓</button>
+        <button type="button" data-move="KeyD" aria-label="右移">→</button>
+      </div>
+      <button type="button" class="touch-crouch" id="touch-crouch" aria-pressed="false">蹲下</button>
+    </div>
+
+    <footer class="hud">
+      <button type="button" id="reset-view" class="quiet-button help-button"><kbd>R</kbd> 回到山坡</button>
+      <section class="time-panel" aria-label="麦田时辰">
+        <div class="time-heading">
+          <span class="time-caption"><span class="sun-icon" aria-hidden="true">☼</span><span id="time-name">金色日落</span></span>
+          <output id="time-value" for="time-range">16:00</output>
+        </div>
+        <input id="time-range" aria-label="时辰" aria-valuetext="16:00 金色日落" type="range" min="870" max="1170" value="960" step="1" disabled>
+        <div class="time-presets">
+          <button type="button" data-time="870" aria-label="切换到 14:30 的午后" disabled>14:30</button>
+          <button type="button" data-time="960" aria-label="切换到 16:00 的日落" disabled>16:00</button>
+          <button type="button" data-time="1170" aria-label="切换到 19:30 的星夜" disabled>19:30</button>
+        </div>
+      </section>
+      <button type="button" class="quiet-button journal-button" id="journal" aria-label="故事纸笺，已收集 0 张，共 6 张"><span aria-hidden="true" class="paper-icon"></span>故事纸笺 <span class="journal-count" id="journal-count">0 / 6</span></button>
+    </footer>
+
+    <section class="cinema-bar" id="cinema-controls" aria-label="电影巡游" hidden>
+      <div class="cinema-actions">
+        <button type="button" class="quiet-button" id="cinema-play">播放 50 秒巡游</button>
+        <button type="button" class="quiet-button" id="cinema-record">巡游并录制视频</button>
+      </div>
+      <div class="cinema-aspects" role="group" aria-label="预览画幅">
+        <button type="button" data-cinema-aspect="full" aria-pressed="true">满屏</button>
+        <button type="button" data-cinema-aspect="wide" aria-pressed="false" aria-label="16:9 横屏">16:9</button>
+        <button type="button" data-cinema-aspect="vertical" aria-pressed="false" aria-label="9:16 竖屏">9:16</button>
+      </div>
+    </section>
+    <div class="cinema-fade" id="cinema-fade" aria-hidden="true" hidden></div>
+
+    <dialog class="paper-dialog" id="paper-dialog" aria-labelledby="paper-title">
+      <div class="paper-top">
+        <div id="paper-kicker"></div>
+        <form method="dialog"><button type="submit" class="dialog-close" aria-label="关闭">×</button></form>
+      </div>
+      <h2 id="paper-title"></h2>
+      <div id="paper-body"></div>
+      <div class="paper-actions" id="paper-actions"></div>
+    </dialog>
+    <dialog class="letter-dialog" id="letter-dialog" aria-labelledby="letter-title" data-state="closed">
+      <div class="letter-sheet" id="letter-sheet">
+        <div class="letter-folds" aria-hidden="true">
+          <div class="letter-fold letter-fold-top"></div>
+          <div class="letter-fold letter-fold-bottom"></div>
+          <span class="letter-wax" id="letter-wax"></span>
+        </div>
+        <div class="letter-reader" id="letter-reader" inert>
+          <progress id="letter-progress" class="letter-progress" aria-label="阅读进度" aria-valuenow="0" max="100" value="0"></progress>
+          <button type="button" id="letter-close" class="letter-close">合上信笺 <kbd>Esc</kbd></button>
+          <div class="letter-scroll" id="letter-scroll" tabindex="0" role="region" aria-labelledby="letter-title">
+            <article class="letter-page">
+              <header class="letter-heading">
+                <p id="letter-kicker"></p>
+                <div class="letter-title-row">
+                  <h2 id="letter-title"></h2>
+                  <span id="letter-stamp" class="letter-stamp" aria-hidden="true"></span>
+                </div>
+              </header>
+              <div class="letter-paragraphs" id="letter-paragraphs"></div>
+              <p id="letter-signoff" class="letter-signoff"></p>
+              <button type="button" id="letter-return" class="letter-return">折好信笺，回到麦田</button>
+            </article>
+          </div>
+        </div>
+      </div>
+    </dialog>
+    <noscript><p class="noscript">启用 JavaScript 后即可进入三维麦田。</p></noscript>
+  </main>
+  <script type="module">
+    const start = document.querySelector('#begin');
+    const error = document.querySelector('#startup-error');
+    import('./src/main.js').then(({ boot }) => boot()).catch((reason) => {
+      start.replaceChildren('重试载入麦田');
+      start.disabled = false;
+      start.addEventListener('click', () => location.reload(), { once: true });
+      error.hidden = false;
+      error.textContent = location.protocol === 'file:'
+        ? '请用「启动3D场景.bat」打开本地页面。'
+        : reason?.message === 'webgl'
+          ? '浏览器未能启用 WebGL 2。可打开硬件加速后重试。'
+          : '麦田资源暂未载入。请检查网络或本地服务后重试。';
+    });
+  </script>
+</body>
+</html>
