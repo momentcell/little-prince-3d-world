@@ -1,4 +1,4 @@
-import { TRAVELER_LETTER } from './letter-data.js';
+import { TRAVELER_LETTER } from './letter-data.js?v=9';
 
 const OPEN_MS = 1750;
 const CLOSE_MS = 600;

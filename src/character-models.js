@@ -2,8 +2,8 @@ import { Color, MeshStandardMaterial, SRGBColorSpace } from '../vendor/three/thr
 
 export const HERO_MODELS = {
   prince: {
-    desktopUrl: './assets/models/prince.glb?v=5',
-    mobileUrl: './assets/models/prince-mobile.glb?v=5',
+    desktopUrl: './assets/models/prince.glb?v=9',
+    mobileUrl: './assets/models/prince-mobile.glb?v=9',
     scale: 1.0,
     yawOffset: 0,
     groundSink: -.014,
@@ -15,8 +15,8 @@ export const HERO_MODELS = {
     scarfYaw: .04,
   },
   fox: {
-    desktopUrl: './assets/models/fox.glb?v=5',
-    mobileUrl: './assets/models/fox-mobile.glb?v=5',
+    desktopUrl: './assets/models/fox.glb?v=9',
+    mobileUrl: './assets/models/fox-mobile.glb?v=9',
     scale: 1.0,
     yawOffset: 0,
     groundSink: -.012,
@@ -34,10 +34,10 @@ export function getRequestedQuality() {
 }
 
 export function canUpgradeTo8K(maxTextureSize) {
+  if (!(maxTextureSize >= 8192) || matchMedia('(pointer: coarse)').matches) return false;
   const requested = getRequestedQuality();
   if (requested !== 'auto') return requested === '8k';
-  if (!(maxTextureSize >= 8192)) return false;
-  if (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 700) return false;
+  if (Math.min(innerWidth, innerHeight) < 700) return false;
   if (typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 4) return false;
   const connection = navigator.connection;
   return !connection?.saveData && !['slow-2g', '2g'].includes(connection?.effectiveType);

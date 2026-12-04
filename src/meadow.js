@@ -1,13 +1,19 @@
 import * as THREE from '../vendor/three/three.module.min.js';
-import { CLASSIC_VIEW, LANDMARKS, getTerrainHeight, getTerrainNormal, seededRandom, trailDistance } from './config.js';
+import { CLASSIC_VIEW, LANDMARKS, ROSE_VALLEY, getTerrainHeight, getTerrainNormal, seededRandom, trailDistance } from './config.js?v=9';
+import { boundPlantBatch, buildPlantChunks, plantBatch, quadrant } from './paper-plants.js?v=9';
 
-const { prince, fox, rose, sundial, plane, letter } = LANDMARKS;
+const { prince, fox, rose, sundial, plane, letter, well, lamp, sheep, chair } = LANDMARKS;
 const clearings = [
   [prince, .54], [fox, .42], [rose, rose.radius + .55], [sundial, sundial.radius + .42],
   [plane, plane.radius + .65], [letter, letter.radius + .45],
+  [well, 1.4], [lamp, 1.25], [sheep, .99], [chair, .92],
 ];
 
+const fieldChunk = (x, z) => x*x + z*z <= 14**2 ? 'center' : quadrant(x, z);
+
 function distanceToClearing(x, z) {
+  const valley = ROSE_VALLEY;
+  if (Math.hypot((x - valley.x) / valley.rx, (z - valley.z) / valley.rz) < 1.025) return -1;
   let clearance = Infinity;
   for (const [place, radius] of clearings) {
     const dx = x - place.x;
@@ -68,6 +74,8 @@ const bladeFragment = /* glsl */ `
   uniform vec3 uFog;
   uniform float uFogDensity;
   uniform float uNight;
+  uniform float uSunset;
+  uniform float uOpacity;
   varying vec3 vWorld;
   varying vec3 vNormal;
   varying vec3 vBladeColor;
@@ -85,7 +93,7 @@ const bladeFragment = /* glsl */ `
     float margin = pow(abs(vUv.x-.5)*2.0,4.0);
     float vein = .95+.09*sin(vUv.x*36.0) + .13*exp(-pow((vUv.x-.50)*34.0,2.0));
     vec3 color = vBladeColor * mix(.25,1.21,up) * (.67+.48*lambert) * vein;
-    color += vBladeColor * uSun * (.14 + .82*transmit) * inLight * up * (1.0-uNight);
+    color += vBladeColor * uSun * (.14 + .82*transmit) * inLight * up * (1.0-uNight) * (1.0 + .22*uSunset);
     color += uSun * (.10*rim+.095*margin) * (up*.81+.19) * (1.0-uNight);
     color += uSun * vPart * (.08+.12*lambert) * mix(1.0,0.32,uNight);
     float tinyGrain = fract(sin(dot(gl_FragCoord.xy,vec2(17.13,41.71)))*45961.9);
@@ -95,7 +103,7 @@ const bladeFragment = /* glsl */ `
     color = mix(color,uFog,fog*.93);
     color /= 1.0 + max(vec3(0.0), color - 0.85) * 0.9;
     color = min(color, vec3(0.98));
-    gl_FragColor = vec4(color,1.0);
+    gl_FragColor = vec4(color,uOpacity);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -156,10 +164,10 @@ function plantGeometry(wheat) {
   return geometry;
 }
 
-function scatter(scene, material, wheat, count, random) {
+function scatter(parent, material, wheat, count, random, { first = 0, last = 1, widthScale = 1, culling } = {}) {
   const geometry = plantGeometry(wheat);
-  const plants = new THREE.InstancedMesh(geometry, material, count);
-  plants.name = wheat ? '金色麦穗' : '弯曲草叶';
+  const transforms = new Float32Array(count * 16);
+  const colors = new Float32Array(count * 3);
   const seeds = new Float32Array(count);
   const position = new THREE.Vector3();
   const scale = new THREE.Vector3();
@@ -175,7 +183,7 @@ function scatter(scene, material, wheat, count, random) {
   ).map(hex => new THREE.Color(hex));
   let index = 0;
   while (index < count) {
-    const fraction = index / count;
+    const fraction = THREE.MathUtils.lerp(first, last, index / count);
     let radius;
     let x;
     let z;
@@ -207,39 +215,80 @@ function scatter(scene, material, wheat, count, random) {
     if (insideFrame) height *= .79;
     if (atCamera < .85) height *= .60 + atCamera * .32;
     height *= THREE.MathUtils.lerp(.18, 1, THREE.MathUtils.smoothstep(clearance, 0, .45));
-    const width = wheat ? .021 + random() * .025 : .028 + random() * .036;
+    const width = (wheat ? .021 + random() * .025 : .028 + random() * .036) * widthScale;
     position.set(x, getTerrainHeight(x, z) - .010, z);
     getTerrainNormal(x, z, normal);
     tilt.setFromUnitVectors(axis, normal);
     rotation.setFromAxisAngle(axis, random() * Math.PI * 2).premultiply(tilt);
     scale.set(width, height, width * (1 + random() * .7));
     matrix.compose(position, rotation, scale);
-    plants.setMatrixAt(index, matrix);
+    matrix.toArray(transforms, index * 16);
     color.copy(palette[Math.floor(random() * palette.length)]);
     color.multiplyScalar(.73 + .36 * random() + .13 * meadowPatch);
-    plants.setColorAt(index, color);
+    color.toArray(colors, index * 3);
     seeds[index] = random();
     index++;
   }
-  geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
-  plants.computeBoundingSphere();
-  plants.boundingSphere.radius += 1;
-  scene.add(plants);
+  const chunkAt = culling && (i => fieldChunk(transforms[i * 16 + 12], transforms[i * 16 + 14]));
+  const plants = buildPlantChunks(count, wheat ? '金色麦穗' : '弯曲草叶', chunkAt, (indices, name) => {
+    const blade = culling ? geometry.clone() : geometry;
+    const batch = new THREE.InstancedMesh(blade, material, indices.length);
+    const phases = new Float32Array(indices.length);
+    batch.name = name;
+    for (const [slot, i] of indices.entries()) {
+      batch.setMatrixAt(slot, matrix.fromArray(transforms, i * 16));
+      batch.setColorAt(slot, color.fromArray(colors, i * 3));
+      phases[slot] = seeds[i];
+    }
+    blade.setAttribute('aSeed', new THREE.InstancedBufferAttribute(phases, 1));
+    boundPlantBatch(batch, wheat ? 1.60 : .80, culling);
+    return batch;
+  });
+  parent.add(plants);
+  return { plants, transforms };
 }
 
-export function createMeadow(scene, environmentUniforms) {
+export function createMeadow(scene, environmentUniforms, props, coarse, culling) {
   const uniforms = {
     ...environmentUniforms,
     uWind: { value: 1 },
     uPlayerPos: { value: new THREE.Vector3(0, 0, 100) },
   };
-  const material = new THREE.ShaderMaterial({
-    uniforms, vertexShader: bladeVertex, fragmentShader: bladeFragment, side: THREE.DoubleSide,
+  const blades = () => new THREE.ShaderMaterial({
+    uniforms: { ...uniforms, uOpacity: { value: 1 } },
+    vertexShader: bladeVertex, fragmentShader: bladeFragment, side: THREE.DoubleSide,
   });
   const random = seededRandom(61239);
-  scatter(scene, material, false, 32000, random);
-  scatter(scene, material, true, 4200, random);
+  scatter(scene, blades(), false, coarse ? 21600 : 22000, random, { widthScale: coarse ? 1 : 1.08, culling });
+  const gold = [0xffefc1,0xeed6a0,0xffe2a0,0xe6ce9f,0xfff3ca].map(color => new THREE.Color(color));
+  const sets = coarse ? [[1, 1800, 0, 1]] : [[0, 650, 0, .155], [1, 3550, .155, 1]];
+  for (const [tier, count, first, last] of sets) {
+    const mount = new THREE.Group();
+    mount.name = `wheat-lod${tier}`;
+    scene.add(mount);
+    const { plants: placeholder, transforms } = scatter(mount, blades(), true, count, random,
+      { first, last, culling: tier ? culling : undefined });
+    props.add(`wheat-lod${tier}`, {
+      place: tier ? { x: -5.7, z: -4.2 } : CLASSIC_VIEW, mount, placeholder, fadeScale: 1,
+      castShadow: false, receiveShadow: false,
+      build(source) {
+        const position = new THREE.Vector3(), scale = new THREE.Vector3(), rotation = new THREE.Quaternion();
+        const matrix = new THREE.Matrix4();
+        const placements = [];
+        for (let index = 0; index < count; index++) {
+          matrix.fromArray(transforms, index * 16);
+          matrix.decompose(position, rotation, scale);
+          const height = scale.y / .78;
+          scale.set(height * (.47 + (index % 7) * .025), height, height * .57);
+          placements.push(matrix.compose(position, rotation, scale).clone());
+        }
+        return plantBatch(source, placements, gold, uniforms, 'wheat', tier,
+          tier ? '远景纸艺麦穗' : '近景纸艺麦穗', tier ? { region: fieldChunk, culling } : undefined);
+      },
+    });
+  }
   return {
+    uniforms,
     update(position, wind) {
       uniforms.uPlayerPos.value.copy(position);
       uniforms.uWind.value = wind;

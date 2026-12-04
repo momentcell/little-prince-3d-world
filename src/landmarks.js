@@ -1,12 +1,15 @@
 import * as THREE from '../vendor/three/three.module.min.js';
-import { LANDMARKS, groundPosition, seededRandom } from './config.js';
-import { addContactShadow } from './environment.js';
-import { TRAVELER_LETTER } from './letter-data.js';
+import { LANDMARKS, ROSE_VALLEY, getTerrainHeight, groundPosition, rosePathDistance, seededRandom } from './config.js?v=9';
+import { addContactShadow } from './environment.js?v=9';
+import { TRAVELER_LETTER } from './letter-data.js?v=9';
+import { plantBatch, quadrant } from './paper-plants.js?v=9';
 
 const TWO_PI = Math.PI * 2;
 
 function part(parent, geometry, material, x, y, z) {
   const mesh = new THREE.Mesh(geometry, material);
+  mesh.castShadow = material.isMeshStandardMaterial && !material.transparent;
+  mesh.receiveShadow = true;
   mesh.position.set(x, y, z);
   parent.add(mesh);
   return mesh;
@@ -77,52 +80,41 @@ function plaque(group, mats, name, x, z, yaw = 0, font = 'bold 36px "Microsoft Y
   return mount;
 }
 
-function makeRose(parent, mats, scale = 1) {
-  const rose = new THREE.Group();
-  parent.add(rose);
-  rose.scale.setScalar(scale);
-  const stem = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0), new THREE.Vector3(-.031, .12, .009),
-    new THREE.Vector3(-.02, .25, -.015), new THREE.Vector3(.027, .37, 0),
-  ]);
-  part(rose, new THREE.TubeGeometry(stem, 12, .012, 6, false), mats.green, 0, 0, 0);
-  for (const direction of [-1, 1]) {
-    const leaf = new THREE.BufferGeometry();
-    leaf.setAttribute('position', new THREE.Float32BufferAttribute([
-      -.021, .09, 0, direction * .075, .128, -.016,
-      direction * .16, .214, -.004, direction * .081, .191, .035,
-      direction * .071, .164, .028,
-    ], 3));
-    leaf.setAttribute('uv', new THREE.Float32BufferAttribute([.5, 0, 0, .32, .5, 1, 1, .7, .5, .47], 2));
-    leaf.setIndex([0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4]);
-    leaf.computeVertexNormals();
-    part(rose, leaf, mats.green, 0, direction > 0 ? .036 : 0, 0);
-  }
-  const random = seededRandom(57);
-  for (let layer = 0; layer < 4; layer++) {
-    const pieces = 7 - layer;
-    const radius = .079 - layer * .018;
-    const width = .065 - layer * .009;
-    for (let index = 0; index < pieces; index++) {
-      const angle = (index / pieces + .037 * layer) * TWO_PI;
-      const piece = new THREE.PlaneGeometry(width * 2, .122 - layer * .012, 5, 5);
-      const vertices = piece.attributes.position;
-      for (let point = 0; point < vertices.count; point++) {
-        const u = vertices.getX(point) / width;
-        const t = vertices.getY(point) / (.122 - layer * .012) + .5;
-        vertices.setXYZ(point, u * width * (.46 + .54 * Math.sin(t * 2.12)),
-          t * (.10 - layer * .010) - u * u * .017,
-          -.043 + t * .071 - u * u * .025 + Math.sin(u * 9 + index) * t * .003);
-      }
-      piece.computeVertexNormals();
-      const petal = part(rose, piece, mats.petal[(layer + index) % mats.petal.length],
-        .025 + Math.sin(angle) * radius,
-        .327 + layer * .017 + random() * .015,
-        Math.cos(angle) * radius);
-      petal.rotation.y = angle;
-    }
-  }
-  return rose;
+function propMount(parent, name) {
+  const mount = new THREE.Group();
+  mount.name = name;
+  parent.add(mount);
+  return mount;
+}
+
+function propMarker(mount, color, height = .44) {
+  const marker = propMount(mount, '纸艺地标标记');
+  const paper = new THREE.MeshStandardMaterial({ color, roughness: .95 });
+  const sign = part(marker, new THREE.OctahedronGeometry(.136), paper, 0, height, 0);
+  sign.scale.set(.95, 1.22, .43);
+  cylinder(marker, paper, 0, height * .40, 0, .022, .026, height * .8, 7);
+  return marker;
+}
+
+function glowTexture() {
+  return canvasMap(64, 64, ctx => {
+    const glow = ctx.createRadialGradient(32, 32, 1, 32, 32, 31);
+    glow.addColorStop(0, '#fff7e4');
+    glow.addColorStop(.21, '#fff1c4bc');
+    glow.addColorStop(.52, '#ffd78e38');
+    glow.addColorStop(1, '#ffc06300');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 64, 64);
+  });
+}
+
+function softGlow(parent, texture, color, size) {
+  const spark = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: texture, color: new THREE.Color(color).multiplyScalar(1.55), blending: THREE.AdditiveBlending, opacity: .5, depthWrite: false,
+  }));
+  spark.scale.setScalar(size);
+  parent.add(spark);
+  return spark;
 }
 
 function clocheGlass(uniforms) {
@@ -157,23 +149,29 @@ function clocheGlass(uniforms) {
   return glass;
 }
 
-function rosePedestal(scene, mats, uniforms) {
+function rosePedestal(scene, mats, uniforms, props) {
   const place = LANDMARKS.rose;
   const group = onGround(scene, place, '玫瑰玻璃罩');
   addContactShadow(scene, place.x, place.z, 1.85, 1.65);
-  cylinder(group, mats.stoneDark, 0, .105, 0, .57, .64, .23, 9).rotation.y = .16;
-  cylinder(group, mats.stone, 0, .33, 0, .38, .44, .29, 9);
-  cylinder(group, mats.stone, 0, .527, 0, .57, .45, .13, 12).rotation.y = .08;
-  cylinder(group, mats.brass, 0, .602, 0, .434, .439, .037, 24);
-  const soil = cylinder(group, mats.soil, 0, .623, 0, .364, .363, .046, 19);
-  makeRose(soil, mats, 1.15).position.y = .026;
+  const mount = propMount(group, 'rose-pedestal');
+  const placeholder = propMount(mount, '玫瑰纸艺标记');
+  const stone = new THREE.MeshStandardMaterial({ color: 0x9b876e, roughness: .94 });
+  const pigment = new THREE.MeshStandardMaterial({ color: 0xb73b37, roughness: .93 });
+  cylinder(placeholder, stone, 0, .11, 0, .56, .62, .22, 10);
+  cylinder(placeholder, stone, 0, .395, 0, .411, .382, .47, 10);
+  cylinder(placeholder, stone, 0, .77, 0, .014, .017, .27, 5);
+  part(placeholder, new THREE.IcosahedronGeometry(.082, 0), pigment, 0, .94, 0);
+  props.add('rose-pedestal', { place, mount, placeholder, hiRes: true });
+
   const profile = [
     [.421, 0], [.430, .034], [.423, .105], [.414, .44], [.404, .59],
     [.374, .686], [.322, .759], [.258, .810], [.175, .845], [.091, .869], [0, .888],
-  ].map(point => new THREE.Vector2(...point));
+  ].map(([radius, y]) => new THREE.Vector2(radius, y * .957));
   const glass = clocheGlass(uniforms);
-  part(group, new THREE.LatheGeometry(profile, 48), glass, 0, .63, 0).renderOrder = 3;
-  part(group, new THREE.SphereGeometry(.049, 16, 12), glass, 0, 1.538, 0).renderOrder = 3;
+  const dome = part(group, new THREE.LatheGeometry(profile, 48), glass, 0, .63, 0);
+  dome.name = '玻璃罩 Fresnel';
+  dome.renderOrder = 3;
+  part(group, new THREE.SphereGeometry(.049, 16, 12), glass, 0, 1.50, 0).renderOrder = 3;
   const lip = new THREE.MeshBasicMaterial({ color: 0xffe5bd, transparent: true, opacity: .36, depthWrite: false });
   const rim = part(group, new THREE.TorusGeometry(.422, .0055, 8, 48), lip, 0, .635, 0);
   rim.rotation.x = Math.PI / 2;
@@ -185,73 +183,40 @@ function rosePedestal(scene, mats, uniforms) {
   return light;
 }
 
-function miniaturePlanet(scene, mats) {
+function miniaturePlanet(scene, mats, props, halo) {
   const place = LANDMARKS.b612;
   const beacon = onGround(scene, place, 'B612 观星牌');
   plaque(beacon, mats, 'B612  观星处', 0, 0, .16);
-  const planet = new THREE.Group();
-  planet.name = 'B612';
-  scene.add(planet);
-  const world = new THREE.Group();
+  const planet = propMount(scene, 'B612');
+  const world = propMount(planet, 'b612-planet');
   world.rotation.z = -.25;
-  world.scale.setScalar(.75);
-  planet.add(world);
-  const ground = new THREE.IcosahedronGeometry(1.01, 2);
-  const vertices = ground.attributes.position;
-  const values = [];
-  const color = new THREE.Color();
-  const low = new THREE.Color(0x905b45);
-  const high = new THREE.Color(0xd7a46a);
-  const random = seededRandom(9132);
-  for (let index = 0; index < vertices.count; index += 3) {
-    const y = vertices.getY(index);
-    color.copy(low).lerp(high, THREE.MathUtils.clamp(.41 + y * .35 + random() * .33, 0, 1));
-    for (let vertex = 0; vertex < 3; vertex++) values.push(...color);
-  }
-  ground.setAttribute('color', new THREE.Float32BufferAttribute(values, 3));
-  part(world, ground, mats.world, 0, 0, 0).scale.set(1.03, .94, .99);
-  for (const [x, y, z, size] of [[-.47, .759, .13, .30], [.22, .799, .41, .23]]) {
-    const profile = [[.24, 0], [.29, .09], [.18, .76], [.16, .91], [.12, .94], [.101, .69], [0, .54]]
-      .map(([radius, height]) => new THREE.Vector2(radius * size * 2, height * size));
-    const cone = part(world, new THREE.LatheGeometry(profile, 9), mats.stoneDark, x, y, z);
-    cone.rotation.z = -x * .97;
-    cylinder(cone, mats.ember, 0, .66 * size, 0, .19 * size, .19 * size, .012, 8);
-  }
-  const rose = makeRose(world, mats, .64);
-  rose.position.set(.38, .81, .16);
-  rose.rotation.z = -.34;
-  part(rose, new THREE.IcosahedronGeometry(.057, 0), mats.ember, .02, .363, 0);
-  return elapsed => {
+  const placeholder = propMount(world, 'B612 纸艺标记');
+  const pigment = new THREE.MeshStandardMaterial({ color: 0xaa745a, roughness: .96, flatShading: true });
+  part(placeholder, new THREE.IcosahedronGeometry(.77, 1), pigment, 0, 0, 0).castShadow = false;
+  const embers = [];
+  props.add('b612-planet', {
+    place, mount: world, placeholder, hiRes: true, castShadow: false,
+    installed(model) {
+      const craters = [];
+      model.traverse(node => { if (node.name.startsWith('EmberMount')) craters.push(node); });
+      craters.sort((a, b) => a.name.localeCompare(b.name));
+      for (const [index, node] of craters.entries()) {
+        if (embers[index]) node.add(embers[index]);
+        else embers[index] = softGlow(node, halo, 0xff7942, .16);
+      }
+    },
+  });
+  return (elapsed, night) => {
     planet.position.copy(beacon.position);
     planet.position.y += place.height + Math.sin(elapsed * .51) * .26;
     world.rotation.y = elapsed * .13 + .3;
+    embers.forEach((glow, index) => { glow.material.opacity = .28 + night * .45 + .10 * Math.sin(elapsed * 2.1 + index); });
   };
-}
-
-function wing(parent, mats, y, z, span, chord) {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
-    -span * .5, -.028, -chord * .34, -span * .45, .041, chord * .32,
-    0, .079, chord * .47, span * .45, .041, chord * .32,
-    span * .5, -.025, -chord * .37, 0, .055, -chord * .47, 0, .132, -.011,
-  ], 3));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute([
-    0, .12, .05, .8, .5, 1, .95, .8, 1, .12, .5, 0, .5, .47,
-  ], 2));
-  geometry.setIndex([0, 1, 6, 1, 2, 6, 2, 3, 6, 3, 4, 6, 4, 5, 6, 5, 0, 6]);
-  geometry.computeVertexNormals();
-  part(parent, geometry, mats.linen, 0, y, z);
-  for (const sign of [-1, 1]) {
-    bar(parent, mats.wood, [sign * span * .11, y + .105, z - chord * .06],
-      [sign * span * .465, y + .035, z - chord * .22], .014);
-    const trim = box(parent, mats.rust, sign * span * .421, y + .069, z + .035, .112, .018, chord * .61);
-    trim.rotation.z = -sign * .073;
-  }
 }
 
 function makeWatch(group, mats) {
   const watch = new THREE.Group();
-  watch.position.set(-.70, .708, .86);
+  watch.position.set(.91, .715, .96);
   watch.rotation.x = Math.PI / 2 - .48;
   watch.rotation.y = -.24;
   group.add(watch);
@@ -284,42 +249,28 @@ function makeWatch(group, mats) {
   windingRing.rotation.x = -Math.PI / 2;
 }
 
-function aviator(scene, mats) {
+function aviator(scene, mats, props) {
   const place = LANDMARKS.plane;
   const group = onGround(scene, place, '飞行员的双翼机');
   addContactShadow(scene, place.x, place.z, 4.2, 2.9, .45);
-  const frame = new THREE.Group();
-  frame.rotation.set(-.06, -.58, -.20);
-  frame.position.set(0, .19, 0);
-  group.add(frame);
-  const body = part(frame, new THREE.CylinderGeometry(.221, .052, 1.88, 7), mats.wood, 0, .32, -.01);
-  body.rotation.x = Math.PI / 2;
-  const nose = cylinder(frame, mats.rust, 0, .32, .98, .182, .235, .27, 9);
-  nose.rotation.x = Math.PI / 2;
-  const hub = cylinder(frame, mats.brass, 0, .32, 1.17, .079, .090, .097, 10);
-  hub.rotation.x = Math.PI / 2;
-  const prop = box(frame, mats.woodDark, 0, .32, 1.225, .082, .84, .045);
-  prop.rotation.z = -.70;
-  wing(frame, mats, .10, .02, 2.55, .57);
-  wing(frame, mats, .84, -.06, 3.20, .70);
-  wing(frame, mats, .36, -.86, .88, .30);
-  for (const sign of [-1, 1]) {
-    for (const offset of [-.19, .16]) {
-      bar(frame, mats.woodDark, [sign * 1.02, .15, offset], [sign * 1.18, .88, offset - .10], .024);
-    }
-    bar(frame, mats.brass, [sign * .28, .19, .46], [sign * .48, -.038, .55], .025);
-    const wheel = cylinder(frame, mats.woodDark, sign * .49, -.035, .55, .146, .146, .095, 12);
-    wheel.rotation.z = Math.PI / 2;
-  }
-  const tail = new THREE.Shape();
-  tail.moveTo(-.24, 0);
-  tail.lineTo(.20, 0);
-  tail.lineTo(-.069, .43);
-  tail.closePath();
-  part(frame, new THREE.ShapeGeometry(tail), mats.rust, 0, .33, -.86).rotation.y = Math.PI / 2;
-  box(group, mats.wood, -.70, .322, .88, .24, .65, .24).rotation.z = -.09;
+  const frame = propMount(group, 'biplane');
+  frame.rotation.y = -.58;
+  let propeller;
+  const axis = new THREE.Vector3(0, .20, 1).normalize();
+  props.add('biplane', {
+    place, mount: frame, placeholder: propMarker(frame, 0xc3a278), hiRes: true,
+    installed(model) {
+      const blade = model.getObjectByName('Propeller');
+      if (blade && propeller) blade.quaternion.copy(propeller.quaternion);
+      propeller = blade;
+    },
+  });
+  const stump = cylinder(group, mats.wood, .91, .334, .99, .173, .195, .67, 12);
+  stump.rotation.z = -.04;
+  cylinder(group, mats.woodDark, .91, .673, .99, .169, .178, .025, 12);
   makeWatch(group, mats);
-  plaque(group, mats, '飞行员的怀表', .87, 1.06, .23);
+  plaque(group, mats, '飞行员的怀表', 1.45, .80, .23);
+  return (dt, wind) => { propeller?.rotateOnAxis(axis, -dt * (.68 + wind * .88)); };
 }
 
 function sundial(scene, mats) {
@@ -549,64 +500,389 @@ function travelerLetter(scene, mats) {
   };
 }
 
+function starWater(uniforms) {
+  const ripple = { value: 0 };
+  const material = new THREE.MeshStandardMaterial({
+    color: 0x405879, roughness: .24, metalness: .21, envMapIntensity: 1.14,
+  });
+  material.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, { uWellTime: uniforms.uTime, uWellNight: uniforms.uNight, uRipple: ripple });
+    shader.vertexShader = shader.vertexShader.replace('#include <common>',
+      '#include <common>\nvarying vec2 vPool;').replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvPool = position.xy;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', /* glsl */
+      "#include <common>\nuniform float uWellTime;\nuniform float uWellNight;\nuniform float uRipple;\nvarying vec2 vPool;")
+      .replace('#include <color_fragment>', /* glsl */
+        "#include <color_fragment>\n" +
+        "vec2 current = vPool + .009*vec2(sin(vPool.y*29.0+uWellTime),sin(vPool.x*25.0-uWellTime));\n" +
+        "float radius = length(current);\n" +
+        "float waves = .5+.5*sin(67.0*radius-uWellTime*4.0);\n" +
+        "vec2 grid = current*vec2(31.0,41.0);\n" +
+        "float grain = fract(sin(dot(floor(grid),vec2(39.6,63.19)))*23432.653);\n" +
+        "float starlight = step(.72,grain)*(.66+.34*sin(grain*24.0+uWellTime*2.1));\n" +
+        "starlight *= 1.0-smoothstep(.022,.20,length(fract(grid)-.5));\n" +
+        "diffuseColor.rgb = mix(vec3(.056,.080,.095),vec3(.025,.054,.106),uWellNight) * " +
+        "(.65+.43*(1.0-smoothstep(.30,.49,radius)));\n")
+      .replace('#include <normal_fragment_maps>', "#include <normal_fragment_maps>\n" +
+        "normal = normalize(normal + vec3(.055*sin(31.0*current.x-uWellTime),.049*cos(38.0*current.y+uWellTime),0.0));")
+      .replace('#include <emissivemap_fragment>', "#include <emissivemap_fragment>\n" +
+        "totalEmissiveRadiance += vec3(.45,.55,.77)*(.18*uWellNight + .16*uRipple*pow(waves,7.0)) + " +
+        "vec3(1.17,.97,.62)*starlight*(.13+.89*uWellNight+.36*uRipple);");
+  };
+  material.customProgramCacheKey = () => 'well-starlight-reflections';
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(.475, 64), material);
+  pool.name = '井中星光水纹';
+  pool.rotation.x = -Math.PI / 2;
+  pool.receiveShadow = true;
+  return { pool, ripple };
+}
+
+function wellLandmark(scene, mats, uniforms, props) {
+  const place = LANDMARKS.well;
+  const group = onGround(scene, place, '沙漠星光水井');
+  const mount = propMount(group, 'star-well');
+  addContactShadow(scene, place.x, place.z, 1.84, 1.68);
+  plaque(group, mats, '沙漠星光水井', .92, .55, -.08);
+  const water = starWater(uniforms);
+  let started = -Infinity;
+  props.add('star-well', {
+    place, mount, placeholder: propMarker(mount, 0x9da6a0), hiRes: true,
+    installed(model) { model.getObjectByName('WaterMount')?.add(water.pool); },
+  });
+  return {
+    draw(elapsed) { started = elapsed; },
+    update(elapsed) {
+      const age = elapsed - started;
+      water.ripple.value = age < 3.65 ? Math.min(1, age * 7) * Math.exp(-age * 1.11) : 0;
+    },
+  };
+}
+
+function lampLandmark(scene, mats, props, halo) {
+  const place = LANDMARKS.lamp;
+  const group = onGround(scene, place, '点灯人孤岛街灯');
+  const mount = propMount(group, 'lamppost');
+  mount.rotation.y = .26;
+  plaque(group, mats, '点灯人的街灯', .83, .46, -.12);
+  addContactShadow(scene, place.x, place.z, 1.49, 1.28);
+  let flame;
+  const light = new THREE.PointLight(0xffb76e, 0, 6.8);
+  light.name = '街灯暖光';
+  group.add(light);
+  let lit = true;
+  props.add('lamppost', {
+    place, mount, placeholder: propMarker(mount, 0xdbac68, .75), hiRes: true,
+    installed(model) {
+      const glassless = model.getObjectByName('FlameMount');
+      if (!glassless) return;
+      if (!flame) {
+        flame = softGlow(glassless, halo, 0xffc480, .44);
+        flame.name = '街灯纸焰';
+      }
+      glassless.add(flame, light);
+    },
+  });
+  return {
+    get lit() { return lit; },
+    toggle() { lit = !lit; return lit; },
+    update(elapsed, night) {
+      if (!flame) return;
+      const flicker = .91 + .09 * Math.sin(elapsed * 7.6) * Math.cos(elapsed * 3.2);
+      flame.visible = lit;
+      flame.material.opacity = flicker * (.46 + night * .46);
+      flame.scale.set(.42, flicker * .57, 1);
+      light.intensity = lit ? flicker * (.38 + 3.2 * night) : 0;
+    },
+  };
+}
+
+function snakeSign(group, mats) {
+  const stand = propMount(group, '蛇与帽子木牌');
+  stand.position.set(.79, 0, .20);
+  stand.rotation.y = -.19;
+  box(stand, mats.wood, 0, .21, 0, .051, .44, .048);
+  box(stand, mats.woodDark, 0, .405, .012, .43, .206, .049);
+  const drawing = canvasMap(256, 128, ctx => {
+    ctx.fillStyle = '#725031';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = '#cc9d5f';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(7, 8, 242, 112);
+    ctx.strokeStyle = '#f3ce8e';
+    ctx.lineWidth = 4.4;
+    ctx.beginPath();
+    ctx.moveTo(30, 88);
+    ctx.bezierCurveTo(66, 84, 80, 85, 111, 47);
+    ctx.bezierCurveTo(130, 20, 153, 34, 172, 58);
+    ctx.bezierCurveTo(185, 75, 210, 74, 228, 87);
+    ctx.quadraticCurveTo(130, 102, 30, 88);
+    ctx.stroke();
+  });
+  part(stand, new THREE.PlaneGeometry(.404, .186), new THREE.MeshBasicMaterial({ map: drawing }), 0, .405, .038);
+}
+
+function sheepLandmark(scene, mats, props, halo) {
+  const place = LANDMARKS.sheep;
+  const group = onGround(scene, place, '装小羊的纸箱');
+  const mount = propMount(group, 'sheep-box');
+  addContactShadow(scene, place.x, place.z, 1.51, 1.19);
+  snakeSign(group, mats);
+  let breathing;
+  let started = -Infinity;
+  props.add('sheep-box', {
+    place, mount, placeholder: propMarker(mount, 0xc79e67),
+    installed(model) {
+      const inside = model.getObjectByName('BreathingMount');
+      if (!inside) return;
+      breathing = [-.271, 0, .273].map((x, index) => {
+        const glow = softGlow(inside, halo, 0xffc982, .18);
+        glow.position.set(x, index === 1 ? .051 : .025, .006);
+        glow.name = '箱中呼吸微光';
+        return glow;
+      });
+    },
+  });
+  return {
+    listen(elapsed) { started = elapsed; },
+    update(elapsed, night) {
+      if (!breathing) return;
+      const pulse = Math.exp(-Math.max(0, elapsed - started) * 1.65);
+      breathing.forEach((glow, index) => {
+        glow.material.opacity = (.41 + .14 * Math.sin(elapsed * 1.8 + index * .38)) * (.48 + .37 * night) + .47 * pulse;
+      });
+    },
+  };
+}
+
+function instancedProp(source, placements, name) {
+  const group = new THREE.Group();
+  source.updateMatrixWorld(true);
+  const matrix = new THREE.Matrix4();
+  source.traverse(child => {
+    if (!child.isMesh) return;
+    const batch = new THREE.InstancedMesh(child.geometry, child.material, placements.length);
+    batch.name = name;
+    batch.castShadow = batch.receiveShadow = true;
+    for (const [i, placement] of placements.entries()) batch.setMatrixAt(i, matrix.multiplyMatrices(placement, child.matrixWorld));
+    batch.computeBoundingSphere();
+    group.add(batch);
+  });
+  return group;
+}
+
+function driftingPetals(group, placements, uniforms, random) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-.054,0,0, 0,.015,-.084, .062,0,0, 0,0,.082, 0,.023,0], 3));
+  geometry.setIndex([0,1,4,1,2,4,2,3,4,3,0,4]);
+  const seeds = new Float32Array(54);
+  const petals = new THREE.InstancedMesh(geometry, new THREE.ShaderMaterial({
+    uniforms, side: THREE.DoubleSide, transparent: true, depthWrite: false,
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uWind;
+      attribute float aPetal;
+      varying float vFade;
+      varying vec3 vWorld;
+      void main() {
+        float phase = fract(uTime * (.073 + .048*aPetal) + aPetal*7.29);
+        float t = phase * 6.283;
+        float angle = uTime * (1.8+aPetal) + aPetal*41.0;
+        vec3 paper = position;
+        paper.xz = mat2(cos(angle),-sin(angle),sin(angle),cos(angle))*paper.xz;
+        paper.xy = mat2(cos(angle*.63),-sin(angle*.63),sin(angle*.63),cos(angle*.63))*paper.xy;
+        vec3 local = (instanceMatrix*vec4(paper,1.0)).xyz;
+        local += vec3(uWind*(phase-.5)*2.6, .19+1.03*sin(phase*3.14159), .42*sin(t+aPetal*18.0));
+        vWorld = (modelMatrix*vec4(local,1.0)).xyz;
+        vFade = smoothstep(.0,.17,phase) * (1.0-smoothstep(.8,1.0,phase)) * (.66+.34*cos(angle)*cos(angle));
+        gl_Position = projectionMatrix*viewMatrix*vec4(vWorld,1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uFog;
+      uniform float uFogDensity;
+      uniform float uNight;
+      varying float vFade;
+      varying vec3 vWorld;
+      void main() {
+        vec3 red = mix(vec3(.69,.16,.13),vec3(.22,.087,.12),uNight);
+        float fog = 1.0-exp(-pow(length(cameraPosition-vWorld)*uFogDensity,1.45));
+        gl_FragColor = vec4(mix(red,uFog,fog), vFade * .89);
+        #include <colorspace_fragment>
+      }
+    `,
+  }), seeds.length);
+  for (let i = 0; i < petals.count; i++) {
+    seeds[i] = random();
+    petals.setMatrixAt(i, placements[Math.floor(random() * placements.length)]);
+  }
+  geometry.setAttribute('aPetal', new THREE.InstancedBufferAttribute(seeds, 1));
+  petals.name = '花谷纸瓣';
+  petals.frustumCulled = false;
+  group.add(petals);
+}
+
+function roseGarden(scene, mats, props, uniforms, coarse, culling) {
+  const place = ROSE_VALLEY;
+  const group = onGround(scene, place, '五千朵玫瑰谷');
+  const [ex, ez] = place.entrance;
+  const entry = onGround(scene, { x: ex - .08, z: ez + 1.00 }, '玫瑰谷入口');
+  plaque(entry, mats, '五千朵玫瑰', 0, 0, -1.18);
+  const fenceMount = propMount(group, 'garden-fence');
+  const dummy = new THREE.Object3D();
+  const pose = (x, z, yaw, scale, tilt = 0) => {
+    dummy.position.set(x, getTerrainHeight(place.x + x, place.z + z) - group.position.y, z);
+    dummy.rotation.set(0, yaw, tilt, 'YXZ');
+    dummy.scale.setScalar(scale);
+    dummy.updateMatrix();
+    return dummy.matrix.clone();
+  };
+  const random = seededRandom(5000);
+  const flowers = [];
+  for (let row = -43; row <= 43; row++) {
+    for (let column = -56; column <= 56; column++) {
+      const x = column * .152 + (random() - .5) * .099;
+      const z = row * .153 + (random() - .5) * .105;
+      const a = Math.atan2(z / place.rz, x / place.rx);
+      const edge = .97 + .055 * Math.sin(a * 3 + .7) + .038 * Math.cos(a * 7);
+      if (Math.hypot(x / place.rx, z / place.rz) > edge) continue;
+      const trail = rosePathDistance(place.x + x, place.z + z);
+      if (trail < .64) continue;
+      flowers.push({ x, z, trail, seed: random() });
+    }
+  }
+  flowers.sort((a, b) => a.seed - b.seed);
+  const chosen = flowers.slice(0, coarse ? 2200 : 5000);
+  const shades = [0xffc9af,0xffffe9,0xff888d,0xffc1d8,0xf4b2b1,0xffe1c7].map(color => new THREE.Color(color));
+  const inWorld = chosen.map(({ x, z, trail, seed }) => ({ trail,
+    pose: pose(x, z, random() * TWO_PI, (.71 + seed*.38 + .07*Math.sin(x*.55+z*.90)) * (coarse ? 1.22 : 1),
+      (random() - .5) * .24) }));
+  inWorld.sort((a, b) => a.trail - b.trail);
+  const front = coarse ? 0 : 1000;
+  for (const [tier, assigned] of [[0, inWorld.slice(0, front)], [1, inWorld.slice(front)]]) {
+    if (!assigned.length) continue;
+    const file = `rose-lod${tier}`;
+    const mount = propMount(group, file);
+    props.add(file, {
+      place, mount, castShadow: false, receiveShadow: false, fadeScale: 1,
+      build: source => plantBatch(source, assigned.map(point => point.pose), shades, uniforms,
+        'rose', tier, tier ? '花谷远景玫瑰' : '步道近景玫瑰', tier ? { region: quadrant, culling } : undefined),
+      installed() {
+        if (tier === 1) driftingPetals(group, inWorld.map(point => point.pose), uniforms, random);
+      },
+    });
+  }
+
+  const fence = [];
+  for (let segment = 0; segment < 16; segment++) {
+    if (segment === 0 || segment === 8) continue;
+    const theta = segment * TWO_PI / 16 + .034 * Math.sin(segment * 2.8);
+    const x = Math.cos(theta) * place.rx * 1.027, z = Math.sin(theta) * place.rz * 1.033;
+    const yaw = Math.atan2(-place.rz * Math.cos(theta), -place.rx * Math.sin(theta));
+    const dx = Math.cos(yaw) * .79, dz = -Math.sin(yaw) * .79;
+    const adjacent = getTerrainHeight(place.x + x + dx, place.z + z + dz) - getTerrainHeight(place.x + x - dx, place.z + z - dz);
+    fence.push(pose(x, z, yaw, .92 + random()*.13, Math.atan2(adjacent, 1.58)));
+  }
+  props.add('garden-fence', { place, mount: fenceMount, build: source => instancedProp(source, fence, '花谷纸木围栏') });
+}
+
+function sunsetChair(scene, mats, props) {
+  const place = LANDMARKS.chair;
+  const group = onGround(scene, place, '四十四次日落的小木椅');
+  const mount = propMount(group, 'sunset-chair');
+  mount.rotation.y = .84;
+  addContactShadow(scene, place.x, place.z, 1.05, .93, .44);
+  props.add('sunset-chair', { place, mount, placeholder: propMarker(mount, 0xc09565) });
+  let started = Infinity;
+  return {
+    move(elapsed) { if (started === Infinity) started = elapsed; },
+    update(elapsed) {
+      const slide = THREE.MathUtils.smootherstep(elapsed - started, 0, 1.05);
+      mount.position.set(-.089 * slide, 0, -.078 * slide);
+    },
+  };
+}
+
 function lanterns(scene, mats) {
   const pad = [[2.7, 3.3], [4.0, -.7], [5.7, -3.1], [8.1, -4.4], [7.4, -8.4],
     [5.6, -10.9], [4.7, -14.6], [-3.0, 1.5], [-5.6, -3.5], [-8.1, -5.7], [-10.8, -8.3],
-    [6.6, -18.1], [7.8, -22.9], [10.6, -29.5], [11.7, -33.2]];
+    [6.6, -18.1], [7.8, -22.9], [10.6, -29.5], [11.7, -33.2],
+    [-13.7, -7.7], [-18.0, -2.1], [-19.1, 3.8], [-15.8, 7.8], [-10.4, 9.4], [-5.2, 8.4], [-1.8, 6.5],
+    [10.55, -2.9], [10.08, 2.2], [13.08, 7.07], [16.08, 5.93], [19.38, 2.64],
+    [22.92, 3.71], [25.81, 6.43], [28.71, .9], [28.62, -4.9],
+    [26.74, -14.0], [24.9, -21.3], [22.8, -24.1], [18.0, -27.0], [12.9, -25.9]];
   const paper = mats.lantern;
-  for (const [index, [x, z]] of pad.entries()) {
-    const group = onGround(scene, { x, z }, '纸灯笼');
-    group.rotation.y = index * .79;
-    cylinder(group, mats.stoneDark, 0, .041, 0, .172, .194, .11, 7);
-    cylinder(group, mats.wood, 0, .13, 0, .094, .10, .10, 8);
-    cylinder(group, paper, 0, .254, 0, .127, .139, .178, 8);
-    cylinder(group, mats.woodDark, 0, .352, 0, .090, .148, .047, 8);
-    for (let rib = 0; rib < 8; rib++) {
-      const angle = TWO_PI * rib / 8;
-      const sx = Math.sin(angle);
-      const sz = Math.cos(angle);
-      bar(group, mats.wood, [sx * .140, .167, sz * .140], [sx * .127, .344, sz * .127], .008);
-    }
-    const handle = part(group, new THREE.TorusGeometry(.041, .007, 5, 10), mats.woodDark, 0, .393, 0);
-    handle.rotation.y = Math.PI * .2;
+  const template = new THREE.Group();
+  cylinder(template, mats.stoneDark, 0, .041, 0, .172, .194, .11, 7);
+  cylinder(template, mats.wood, 0, .13, 0, .094, .10, .10, 8);
+  cylinder(template, paper, 0, .254, 0, .127, .139, .178, 8);
+  cylinder(template, mats.woodDark, 0, .352, 0, .090, .148, .047, 8);
+  for (let rib = 0; rib < 8; rib++) {
+    const angle = TWO_PI * rib / 8;
+    const sx = Math.sin(angle), sz = Math.cos(angle);
+    bar(template, mats.wood, [sx * .140, .167, sz * .140], [sx * .127, .344, sz * .127], .008);
   }
+  const handle = part(template, new THREE.TorusGeometry(.041, .007, 5, 10), mats.woodDark, 0, .393, 0);
+  handle.rotation.y = Math.PI * .2;
+  const matrices = [];
+  const stance = new THREE.Object3D();
+  for (const [index, [x, z]] of pad.entries()) {
+    stance.position.copy(groundPosition(x, z));
+    stance.rotation.y = index * .79;
+    stance.updateMatrix();
+    matrices.push(stance.matrix.clone());
+  }
+  scene.add(instancedProp(template, matrices, '纸灯笼路径'));
   return (elapsed, night) => {
     paper.emissiveIntensity = .20 + night * (.98 + .09 * Math.sin(elapsed * 2.4));
   };
 }
 
-export function createLandmarks(scene, texture, uniforms) {
+export function createLandmarks(scene, texture, uniforms, props, plantUniforms, coarse, culling) {
   const material = (color, settings = {}) => new THREE.MeshStandardMaterial({
     color, map: texture, bumpMap: texture, bumpScale: .022, roughness: .91, flatShading: true, ...settings,
   });
   const materials = {
     stone: material(0xa59571), stoneDark: material(0x716759), brass: material(0xba9155, { roughness: .48, metalness: .34 }),
-    soil: material(0x59462b), wood: material(0x987044), woodDark: material(0x604832),
-    linen: material(0xe0b981, { side: THREE.DoubleSide }), rust: material(0xb26745, { side: THREE.DoubleSide }),
-    green: material(0x566b3a, { side: THREE.DoubleSide }),
-    world: material(0xffffff, { vertexColors: true }),
-    ember: material(0xc95e43, { emissive: 0xfb5639, emissiveIntensity: .63 }),
+    wood: material(0x987044), woodDark: material(0x604832),
     lantern: material(0xd0a865, { emissive: 0xfbc474, emissiveIntensity: .2 }),
     cotton: material(0xf3dfb5, { bumpScale: .008 }),
     cottonShade: material(0xd9bd94, { bumpScale: .007 }),
     cottonLight: material(0xffebc5, { bumpScale: .007 }),
     wax: material(0xaa4836, { roughness: .56, bumpScale: .004 }),
     dryWheat: material(0xcfa366),
-    petal: [0xb73736, 0xc74945, 0xe06152, 0x9e2c33].map(color => material(color, { side: THREE.DoubleSide })),
   };
-  const roseLight = rosePedestal(scene, materials, uniforms);
-  const movePlanet = miniaturePlanet(scene, materials);
-  aviator(scene, materials);
+  const halo = glowTexture();
+  const roseLight = rosePedestal(scene, materials, uniforms, props);
+  const movePlanet = miniaturePlanet(scene, materials, props, halo);
+  const turnPropeller = aviator(scene, materials, props);
   const moveDial = sundial(scene, materials);
   const lightLetter = travelerLetter(scene, materials);
   const lightPath = lanterns(scene, materials);
+  const well = wellLandmark(scene, materials, uniforms, props);
+  const lamp = lampLandmark(scene, materials, props, halo);
+  const sheep = sheepLandmark(scene, materials, props, halo);
+  roseGarden(scene, materials, props, plantUniforms, coarse, culling);
+  const chair = sunsetChair(scene, materials, props);
+  let lastFrame = 0;
   return {
-    update(elapsed, night, sunDirection) {
+    get lampLit() { return lamp.lit; },
+    drawWater() { well.draw(lastFrame); },
+    toggleLamp: lamp.toggle,
+    listenToSheep() { sheep.listen(lastFrame); },
+    moveChair() { chair.move(lastFrame); },
+    update(elapsed, night, sunDirection, wind) {
+      const dt = Math.min(.12, elapsed - lastFrame);
+      lastFrame = elapsed;
       roseLight.intensity = night * (1.25 + .18 * Math.sin(elapsed * 2.3));
-      movePlanet(elapsed);
+      movePlanet(elapsed, night);
+      turnPropeller(dt, wind);
       moveDial(sunDirection, night);
       lightLetter(elapsed, night);
       lightPath(elapsed, night);
+      well.update(elapsed);
+      lamp.update(elapsed, night);
+      sheep.update(elapsed, night);
+      chair.update(elapsed);
     },
   };
 }

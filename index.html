@@ -12,13 +12,13 @@
   <meta property="og:image" content="https://momentcell.github.io/little-prince-3d-world/assets/reference.jpg">
   <title>小王子与小狐狸 · 麦田漫步</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./css/style.css?v=5">
+  <link rel="stylesheet" href="./css/style.css?v=9">
   <script type="importmap">
     {
       "imports": {
         "three": "./vendor/three/three.module.min.js",
         "three/addons/": "./vendor/three/addons/",
-        "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.4.0/spark.module.js"
+        "@sparkjsdev/spark": "./vendor/spark/spark.module.min.js"
       }
     }
   </script>
@@ -74,7 +74,7 @@
           <button type="button" data-time="1170" aria-label="切换到 19:30 的星夜" disabled>19:30</button>
         </div>
       </section>
-      <button type="button" class="quiet-button journal-button" id="journal" aria-label="故事纸笺，已收集 0 张，共 6 张"><span aria-hidden="true" class="paper-icon"></span>故事纸笺 <span class="journal-count" id="journal-count">0 / 6</span></button>
+      <button type="button" class="quiet-button journal-button" id="journal" aria-label="故事纸笺，已收集 0 张，共 10 张"><span aria-hidden="true" class="paper-icon"></span>故事纸笺 <span class="journal-count" id="journal-count">0 / 10</span></button>
     </footer>
 
     <section class="cinema-bar" id="cinema-controls" aria-label="电影巡游" hidden>
@@ -131,7 +131,7 @@
   <script type="module">
     const start = document.querySelector('#begin');
     const error = document.querySelector('#startup-error');
-    import('./src/main.js?v=5').then(({ boot }) => boot()).catch((reason) => {
+    import('./src/main.js?v=9').then(({ boot }) => boot()).catch((reason) => {
       console.error(reason);
       start.replaceChildren('重试载入麦田');
       start.disabled = false;

@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three/three.module.min.js';
-import { LANDMARKS, seededRandom } from './config.js';
+import { LANDMARKS, seededRandom } from './config.js?v=9';
 
-const GROUPS = { mist: 0, cloud: 1, pollen: 2, firefly: 3 };
+const GROUPS = { mist: 0, cloud: 1, pollen: 2 };
 const sprite = new THREE.PlaneGeometry(2, 2);
 const identity = new THREE.Quaternion();
 
@@ -12,11 +12,10 @@ const motion = /* glsl */ `
       float drift = sin(time*.115+phase*.43);
       return vec4((.53+.9*kind)*drift*wind, .12*sin(time*.34+phase), 0.0, 1.0-night*.29);
     }
-    float fly = step(2.5,kind);
-    float breath = .58+.36*sin(time*(1.19+fly*.94)+phase);
-    vec3 offset = vec3(sin(time*.82+phase)*(.42+fly*.22)*wind,
-      cos(time*.91+phase*.76)*(.22+fly*.17), sin(time*.48+phase*1.71)*.28);
-    return vec4(offset, breath*mix(1.0-night*.82,night,fly));
+    float breath = .58+.36*sin(time*1.19+phase);
+    vec3 offset = vec3(sin(time*.82+phase)*.42*wind,
+      cos(time*.91+phase*.76)*.22, sin(time*.48+phase*1.71)*.28);
+    return vec4(offset, breath*(1.0-night*.82));
   }
 `;
 
@@ -24,7 +23,7 @@ function createSamples(height) {
   const random = seededRandom(144619);
   const range = (a, b) => THREE.MathUtils.lerp(a, b, random());
   const spread = () => (random() + random() + random() - 1.5) / 1.5;
-  const samples = [[], [], [], []];
+  const samples = [[], [], []];
   function push(group, x, y, z, scales, opacity, color) {
     samples[group].push({
       center: new THREE.Vector3(x, y, z),
@@ -69,16 +68,6 @@ function createSamples(height) {
       [size, size, size], range(.30, .83), index % 3 ? 0xffd586 : 0xfff1ac);
   }
 
-  const groves = [[-2.7,-2.4], [3.1,-4.1], [8.4,-7.4], [3.4,-14], [-12,-11], [12.5,-35], [5, 8], [-15, 13]];
-  for (const [gx, gz] of groves) {
-    for (let index = 0; index < 25; index++) {
-      const x = gx + spread() * 5.1;
-      const z = gz + spread() * 5.1;
-      const size = range(.027, .071);
-      push(GROUPS.firefly, x, height(x, z) + range(.36, 2.3), z,
-        [size, size, size], range(.56, .97), index % 4 ? 0xf7ed87 : 0xcaeda7);
-    }
-  }
   return samples;
 }
 
@@ -182,7 +171,7 @@ async function importSpark() {
   }
 }
 
-export function createSparkLayer(renderer, scene, getTerrainHeight) {
+export function createSparkLayer(renderer, scene, getTerrainHeight, enabled = false) {
   const samples = createSamples(getTerrainHeight);
   const fallback = makeFallback(scene, samples);
   const meshes = [];
@@ -210,6 +199,7 @@ export function createSparkLayer(renderer, scene, getTerrainHeight) {
   }
 
   async function start(camera) {
+    if (!enabled) return;
     if (!HTMLScriptElement.supports?.('importmap')) {
       useFallback();
       return;

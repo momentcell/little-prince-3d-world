@@ -9,3 +9,8 @@ PLAN*.md
 *.mp4
 *.webm
 *.wav
+*.blend
+*.blend1
+*.blend2
+blender-work/
+blender-renders/

@@ -1,5 +1,5 @@
 import { CatmullRomCurve3, MathUtils, Vector3 } from '../vendor/three/three.module.min.js';
-import { DEFAULT_TIME, LIGHTING, getTerrainHeight } from './config.js';
+import { DEFAULT_TIME, LIGHTING, getTerrainHeight } from './config.js?v=9';
 
 const DURATION = 50;
 const NIGHT_TIME = LIGHTING[2].minutes;

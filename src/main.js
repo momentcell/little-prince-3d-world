@@ -1,15 +1,20 @@
 import * as THREE from '../vendor/three/three.module.min.js';
-import { DEFAULT_TIME, describeTime, getTerrainHeight } from './config.js';
-import { createEnvironment, createPaperTexture } from './environment.js';
-import { createMeadow } from './meadow.js';
-import { createCharacters } from './characters.js?v=5';
-import { createLandmarks } from './landmarks.js';
-import { createSparkLayer } from './splat-layer.js';
-import { createPlayer } from './player-controls.js';
-import { createInteractions } from './interactions.js';
-import { createAudio } from './audio.js';
-import { createLetterOverlay } from './letter-overlay.js';
-import { createCinematicTour } from './cinematic-tour.js?v=5';
+import { DEFAULT_TIME, describeTime, getTerrainHeight } from './config.js?v=9';
+import { createEnvironment, createPaperTexture } from './environment.js?v=9';
+import { createRaytraceLook } from './raytrace-look.js?v=9';
+import { createMeadow } from './meadow.js?v=9';
+import { createPlantCulling } from './paper-plants.js?v=9';
+import { createCharacters } from './characters.js?v=9';
+import { canUpgradeTo8K, getRequestedQuality } from './character-models.js?v=9';
+import { createLandmarks } from './landmarks.js?v=9';
+import { createPropLoader } from './prop-models.js?v=9';
+import { createSparkLayer } from './splat-layer.js?v=9';
+import { createPlayer } from './player-controls.js?v=9';
+import { createInteractions } from './interactions.js?v=9';
+import { createAudio } from './audio.js?v=9';
+import { createAtmosphere, savePostcard } from './atmosphere.js?v=9';
+import { createLetterOverlay } from './letter-overlay.js?v=9';
+import { createCinematicTour } from './cinematic-tour.js?v=9';
 
 const select = id => document.getElementById(id);
 
@@ -29,13 +34,19 @@ export function boot() {
   const presets = [...world.querySelectorAll('[data-time]')];
   const notice = select('notice');
   const device = matchMedia('(pointer: coarse)');
+  const params = new URLSearchParams(location.search);
+  const requestedLook = params.get('rt') !== '0' && (!device.matches || params.get('rt') === '1');
   let playing = false;
   let noticeTimer;
   let time = DEFAULT_TIME;
   let contextLost = false;
   let animationId;
+  let qualityAfter = Infinity;
   let frameDuration = 0;
   let slowFrames = 0;
+  let postcardRequested = false;
+  let lastTimeInput = -Infinity;
+  const timePointers = new Set();
 
   function clearNotice() {
     clearTimeout(noticeTimer);
@@ -49,45 +60,71 @@ export function boot() {
     noticeTimer = setTimeout(() => { notice.hidden = true; }, milliseconds);
   }
 
-  const context = canvas.getContext('webgl2', { alpha: false, antialias: true, powerPreference: 'high-performance' })
-    || canvas.getContext('webgl2', { alpha: false });
+  const antialias = !requestedLook;
+  const context = canvas.getContext('webgl2', { alpha: false, antialias, powerPreference: 'high-performance' })
+    || canvas.getContext('webgl2', { alpha: false, antialias });
   if (!context) throw new Error('webgl');
-  const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: false, antialias: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: false, antialias });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
-  const maxPixelRatio = Math.min(window.devicePixelRatio || 1, device.matches ? 1.35 : 1.65);
+  const maxPixelRatio = Math.min(window.devicePixelRatio || 1, device.matches ? 1.35 : 1.15);
   let pixelRatio = maxPixelRatio;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(41, 1, .035, 245);
   scene.add(camera);
   const paper = createPaperTexture();
   const environment = createEnvironment(scene, paper);
-  const meadow = createMeadow(scene, environment.uniforms);
+  const look = createRaytraceLook(renderer, scene, camera, environment, requestedLook);
+  async function prepareModel(root, waitForIdle) {
+    if (context.isContextLost()) throw new Error('Texture upload interrupted');
+    await look.compile(root);
+    const maps = new Set();
+    root.traverse(node => {
+      if (!node.isMesh) return;
+      for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+        if (material.map) maps.add(material.map);
+        if (material.normalMap) maps.add(material.normalMap);
+      }
+    });
+    for (const map of maps) {
+      if (waitForIdle) {
+        await waitForIdle();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+      if (context.isContextLost()) throw new Error('Texture upload interrupted');
+      if (map.image?.width > renderer.capabilities.maxTextureSize) throw new Error('Texture exceeds device limit');
+      renderer.initTexture(map);
+    }
+    if (context.getError() !== context.NO_ERROR || context.isContextLost()) throw new Error('Texture upload interrupted');
+  }
+
+  const canUpgrade = () => canUpgradeTo8K(renderer.capabilities.maxTextureSize);
+  const force8K = getRequestedQuality() === '8k' && canUpgrade();
+  const waitForCinemaProps = force8K && params.get('cinema') === '1';
+  const props = createPropLoader({ prefer8K: force8K, warmBase: !device.matches,
+    prepare: prepareModel, invalidateShadows: look.invalidateShadows });
+  const culling = createPlantCulling();
+  const meadow = createMeadow(scene, environment.uniforms, props, device.matches, culling);
   const characters = createCharacters(scene, paper, environment.uniforms, {
     maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
     maxTextureSize: renderer.capabilities.maxTextureSize,
+    onMount: look.invalidateShadows,
     onProgress(ratio) {
       const percent = Math.floor(ratio * 100);
       loadProgress.value = percent;
       begin.firstChild.textContent = percent ? `正在铺开麦田 · ${percent}%` : '正在铺开麦田';
     },
     async prepare(hero, waitForIdle) {
-      await renderer.compileAsync(hero, camera, scene);
-      if (waitForIdle) await waitForIdle();
-      if (context.isContextLost()) throw new Error('Hero shader warm-up interrupted');
       hero.traverse(node => {
-        if (!node.isMesh) return;
-        for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
-          if (material.map) renderer.initTexture(material.map);
-        }
+        if (node.isMesh) node.castShadow = node.receiveShadow = true;
       });
-      if (context.getError() !== context.NO_ERROR || context.isContextLost()) {
-        throw new Error('Hero texture upload interrupted');
-      }
+      await prepareModel(hero, waitForIdle);
     },
   });
-  const landmarks = createLandmarks(scene, paper, environment.uniforms);
+  const landmarks = createLandmarks(scene, paper, environment.uniforms, props, meadow.uniforms, device.matches, culling);
   const audio = createAudio();
+  const atmosphere = createAtmosphere(scene, audio, environment.uniforms.uHDR);
+  const facing = new THREE.Vector3();
   const audioGestures = new AbortController();
   let playedOpeningChime = false;
   let interaction;
@@ -101,7 +138,7 @@ export function boot() {
       audioGestures.abort();
       if (!playedOpeningChime && !audio.muted) {
         playedOpeningChime = true;
-        audio.chime();
+        audio.openingChime();
       }
     });
   }
@@ -116,6 +153,7 @@ export function boot() {
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height, false);
+    look.resize();
   }
 
   function setTime(minutes, immediate = false) {
@@ -147,9 +185,10 @@ export function boot() {
   const letterOverlay = createLetterOverlay(player, audio, paper.image);
   interaction = createInteractions(camera, player, audio, {
     isPlaying: () => playing && !tour?.isPlaying, getTime: () => time, setTime, focusScene, letterOverlay,
+    landmarks,
   });
 
-  const splats = createSparkLayer(renderer, scene, getTerrainHeight);
+  const splats = createSparkLayer(renderer, scene, getTerrainHeight, params.get('spark') === '1');
 
   function enter(lock = true) {
     if (playing || !world.hasAttribute('data-ready')) return;
@@ -195,8 +234,13 @@ export function boot() {
     window.addEventListener(type, wakeAudio, { once: true, capture: true, signal: audioGestures.signal });
   }
   window.addEventListener('keydown', event => {
-    if (event.code !== 'KeyM' || event.repeat || event.altKey || event.metaKey || event.ctrlKey) return;
+    if (event.repeat || event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.target instanceof HTMLElement && event.target.closest('input, select, textarea, [contenteditable]')) return;
+    if (event.code === 'KeyP' && world.hasAttribute('data-ready') && !interaction.isOpen && !contextLost) {
+      event.preventDefault();
+      postcardRequested = true;
+    }
+    if (event.code !== 'KeyM') return;
     audio.setMuted(!audio.muted);
     if (!audio.muted) wakeAudio();
     announce(audio.muted ? '已静音（按 M 恢复）' : '环境音已恢复', 2000);
@@ -216,7 +260,15 @@ export function boot() {
     }
   }
   crouchButton.addEventListener('click', () => player.toggleCrouch());
-  range.addEventListener('input', () => setTime(range.value));
+  range.addEventListener('pointerdown', event => timePointers.add(event.pointerId));
+  for (const event of ['pointerup', 'pointercancel']) {
+    window.addEventListener(event, pointer => timePointers.delete(pointer.pointerId), { capture: true });
+  }
+  window.addEventListener('blur', () => timePointers.clear());
+  range.addEventListener('input', () => {
+    lastTimeInput = performance.now();
+    setTime(range.value);
+  });
   for (const button of presets) {
     button.addEventListener('click', () => {
       setTime(button.dataset.time);
@@ -226,6 +278,24 @@ export function boot() {
 
   const start = performance.now();
   let previous = start;
+
+  function governQuality(now, frameTime) {
+    if (now < qualityAfter || frameTime <= 0) return;
+    const coarse = device.matches;
+    frameDuration = frameDuration ? THREE.MathUtils.lerp(frameDuration, frameTime, .07) : frameTime;
+    slowFrames = frameDuration > (coarse ? .039 : .021) ? slowFrames + 1 : Math.max(0, slowFrames - 1);
+    if (slowFrames < (coarse ? 55 : 25)) return;
+    slowFrames = 0;
+    if (!coarse && look.reducePostQuality()) return;
+    const floor = coarse ? .76 : .85;
+    if (pixelRatio > floor) {
+      pixelRatio = Math.max(floor, pixelRatio * .90);
+      resize();
+    } else if (!coarse) {
+      look.setPostEnabled(false);
+    }
+  }
+
   function draw(now) {
     const frameTime = Math.min(.12, Math.max(0, (now - previous) / 1000));
     const dt = Math.min(.065, frameTime);
@@ -239,29 +309,29 @@ export function boot() {
     }
     environment.update(frameTime, elapsed, camera);
     audio.setWind(environment.wind);
+    if (playing) audio.updateLandmarks(camera.position, camera.getWorldDirection(facing), elapsed, landmarks.lampLit);
+    atmosphere.update(elapsed, environment.nightMix, camera);
     meadow.update(camera.position, environment.wind);
     characters.update(elapsed, environment.wind, camera.position);
-    landmarks.update(elapsed, environment.nightMix, environment.uniforms.uSunDirection.value);
+    props.update(elapsed);
+    landmarks.update(elapsed, environment.nightMix, environment.uniforms.uSunDirection.value, environment.wind);
     interaction.update();
     splats.update(elapsed, environment.nightMix, environment.wind, camera);
+    culling.update(camera);
     if (contextLost) return;
     try {
-      renderer.render(scene, camera);
+      look.render();
     } catch (error) {
       if (!splats.isActive) throw error;
       splats.useFallback();
-      renderer.render(scene, camera);
+      look.render();
+    }
+    if (postcardRequested) {
+      postcardRequested = false;
+      savePostcard(canvas, () => announce('这张明信片没能保存，再按一次 P 试试。'));
     }
 
-    if (elapsed > 1.5 && frameTime > 0) {
-      frameDuration = frameDuration * .96 + frameTime * .04;
-      slowFrames = frameDuration > .039 ? slowFrames + 1 : Math.max(0, slowFrames - 1);
-      if (slowFrames > 55 && pixelRatio > .76) {
-        pixelRatio = Math.max(.76, pixelRatio * .88);
-        slowFrames = 0;
-        resize();
-      }
-    }
+    governQuality(now, frameTime);
   }
 
   function frame(now) {
@@ -282,9 +352,28 @@ export function boot() {
     splats.useFallback();
     contextLost = false;
     previous = performance.now();
+    qualityAfter = previous + 1200;
+    frameDuration = slowFrames = 0;
+    look.invalidateShadows();
     audio.setActive(true);
     if (world.hasAttribute('data-ready')) animationId = requestAnimationFrame(frame);
   });
+
+  async function loadScenery() {
+    const position = () => camera.position;
+    await props.start(position, tour.whenIdle);
+    await characters.startUpgrade(tour.whenIdle);
+    if (look.active) {
+      // Wait for the crossfades to dispose their placeholder materials before compiling the scene.
+      await props.whenRevealed();
+      await tour.whenIdle();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (!contextLost) await look.compile(scene);
+    }
+    props.enableProximity(position, tour.whenIdle, canUpgrade);
+    if (waitForCinemaProps) tour.setHeroesReady();
+    void splats.start(camera);
+  }
 
   async function revealWhenReady(attempt) {
     if (!await attempt) {
@@ -295,6 +384,7 @@ export function boot() {
       await new Promise(resolve => canvas.addEventListener('webglcontextrestored', resolve, { once: true }));
     }
     previous = performance.now();
+    qualityAfter = previous + 1200;
     draw(previous);
     world.dataset.ready = '';
     loadProgress.hidden = true;
@@ -302,14 +392,14 @@ export function boot() {
     begin.disabled = false;
     range.disabled = false;
     for (const button of presets) button.disabled = false;
-    tour.setHeroesReady();
+    if (!waitForCinemaProps) tour.setHeroesReady();
     animationId = requestAnimationFrame(frame);
-    void splats.start(camera);
-    void characters.startUpgrade(tour.whenIdle);
+    void loadScenery();
   }
 
   setTime(DEFAULT_TIME);
   resize();
+  look.start(() => !timePointers.size && performance.now() - lastTimeInput > 240 && !tour.isPlaying);
   window.addEventListener('resize', resize);
   return revealWhenReady(characters.ready);
 }

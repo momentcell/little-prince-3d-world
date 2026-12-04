@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.module.min.js';
-import { DEFAULT_TIME, LIGHTING, getTerrainHeight, getTerrainNormal, seededRandom, trailDistance } from './config.js';
+import { DEFAULT_TIME, LIGHTING, getTerrainHeight, getTerrainNormal, seededRandom, trailDistance } from './config.js?v=9';
 
 const noise = /* glsl */ `
   float hash(vec2 p) {
@@ -11,8 +11,7 @@ const noise = /* glsl */ `
     return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.0),f.x),f.y);
   }
   float fbm(vec2 p) {
-    return .54*valueNoise(p) + .27*valueNoise(p*2.03+11.0)
-      + .13*valueNoise(p*4.17+27.0) + .06*valueNoise(p*8.71+41.0);
+    return .57*valueNoise(p) + .29*valueNoise(p*2.03+11.0) + .14*valueNoise(p*4.17+27.0);
   }
 `;
 
@@ -20,7 +19,8 @@ const skyVertex = /* glsl */ `
   varying vec3 vDirection;
   void main() {
     vDirection = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    gl_Position = clip.xyww;
   }
 `;
 
@@ -31,18 +31,39 @@ const skyFragment = /* glsl */ `
   uniform vec3 uSun;
   uniform vec3 uSunDirection;
   uniform float uNight;
+  uniform float uSunset;
   uniform float uTime;
+  uniform float uHDR;
+  uniform float uProbe;
   varying vec3 vDirection;
-  ${noise}
 
-  float starField(vec2 uv, float scale, float cutoff) {
-    vec2 cell = floor(uv * scale);
-    vec2 point = .22 + .56 * vec2(hash(cell + 37.7), hash(cell + 49.1));
-    vec2 offset = fract(uv * scale) - point;
-    float seed = hash(cell + 8.3);
-    float radius = mix(.047, .135, hash(cell + 110.0));
-    float glow = 1.0-smoothstep(.009, radius, length(offset));
-    return glow * smoothstep(cutoff, 1.0, seed) * (.84 + .16*sin(uTime*1.45+seed*131.0));
+  float hash3(vec3 p) {
+    p = fract(p * .1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+  float noise3(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f *= f * (3.0 - 2.0 * f);
+    vec2 a = mix(vec2(hash3(i), hash3(i+vec3(0,0,1))),
+                 vec2(hash3(i+vec3(1,0,0)), hash3(i+vec3(1,0,1))), f.x);
+    vec2 b = mix(vec2(hash3(i+vec3(0,1,0)), hash3(i+vec3(0,1,1))),
+                 vec2(hash3(i+vec3(1,1,0)), hash3(i+1.0)), f.x);
+    vec2 c = mix(a, b, f.y);
+    return mix(c.x, c.y, f.z);
+  }
+  float fbm3(vec3 p) {
+    return .57*noise3(p) + .28*noise3(p*2.03+11.0) + .15*noise3(p*4.17+27.0);
+  }
+  float starField(vec3 direction, float scale, vec3 offset, float cutoff) {
+    vec3 volume = direction * scale + offset;
+    vec3 cell = floor(volume);
+    float seed = hash3(cell + 8.3);
+    vec3 center = .22 + .56 * vec3(hash3(cell+37.7), hash3(cell+49.1), hash3(cell+73.8));
+    float radius = mix(.073, .166, hash3(cell + 110.0));
+    // The support fits inside its voxel, so crossing any cell plane remains continuous.
+    float glow = 1.0 - smoothstep(.021, radius, length(fract(volume) - center));
+    return glow * smoothstep(cutoff, 1.0, seed) * (.86 + .14 * sin(uTime * 1.45 + seed * 131.0));
   }
 
   void main() {
@@ -53,35 +74,51 @@ const skyFragment = /* glsl */ `
     float vertical = pow(smoothstep(0.005,.72,altitude), .65);
     vec3 col = mix(uHorizon, uZenith, vertical);
     col = mix(col, uLower, smoothstep(0.0,.31,-altitude));
-    col += (pow(sunDot, 13.0)*.110 + pow(sunDot, 100.0)*.115)*uSun*dusk;
-    col += pow(sunDot, 310.0)*uSun*.14*dusk;
-    float disc = smoothstep(.99962, .99987, sunDot);
-    col = mix(col, vec3(1.0,.92,.68), disc * dusk * .83);
+    vec3 corona = pow(sunDot, 140.0) * vec3(1.0,.68,.28) * (.36 + .42*uSunset);
+    vec3 aureole = pow(sunDot, 16.0) * vec3(1.0,.58,.24) * (.18 + .24*uSunset);
+    vec3 horizonGlow = exp(-abs(altitude)*11.0) * pow(sunDot, 3.2) * vec3(1.0,.48,.22) * .28*uSunset;
+    col += (corona + aureole + horizonGlow) * dusk;
 
-    float azimuth = atan(dir.x, -dir.z);
-    vec2 silk = vec2(azimuth*4.9 + uTime*.004, altitude*24.0);
-    silk.y += 1.5*fbm(vec2(azimuth*1.7+2.0,altitude*4.0));
-    float billow = fbm(silk + vec2(32.0,4.9)) + .27*fbm(silk*vec2(.60,1.37));
+    vec3 advected = dir;
+    float c = cos(uTime * .004), s = sin(uTime * .004);
+    advected.xz = mat2(c, -s, s, c) * advected.xz;
+    vec3 silk = advected * vec3(5.4, 23.0, 5.4);
+    silk.y += 1.55 * noise3(advected * vec3(3.0, 4.0, 3.0) + 2.0);
+    float billow = fbm3(silk + vec3(32.0,4.9,18.9)) + .27 * noise3(silk * vec3(.61,1.37,.61));
     float cloud = smoothstep(.50,.84,billow) * smoothstep(.012,.10,altitude);
     cloud *= 1.0-smoothstep(.36,.69,altitude);
     vec3 silkColor = mix(vec3(.81,.61,.38), vec3(1.0,.90,.68), .36+.44*sunDot);
+    float forwardScatter = pow(sunDot, 8.0) * .85 * dusk;
+    silkColor = mix(silkColor, vec3(1.0,.82,.46), forwardScatter);
     col = mix(col, silkColor, cloud*(.46*dusk + .10*uNight));
     float fringes = smoothstep(.45,.67,billow)*(1.0-smoothstep(.67,.82,billow));
     float bands = fringes * smoothstep(.02,.09,altitude) * (1.0-smoothstep(.22,.53,altitude));
-    col = mix(col, col*vec3(.99,.90,.75), bands*.31*dusk);
+    col = mix(col, col*vec3(.99,.90,.75), bands*.31*dusk*(1.0-.62*forwardScatter));
+    col += vec3(1.0,.63,.23) * bands * forwardScatter * .31;
+
+    float inner = smoothstep(mix(.9995,.9986,uSunset), mix(.99985,.99945,uSunset), sunDot);
+    float rim = smoothstep(mix(.9992,.9978,uSunset), mix(.9997,.9990,uSunset), sunDot);
+    vec3 core = vec3(1.0,.96,.84), amber = vec3(1.0,.56,.19);
+    float transmitted = (1.0 - .20*cloud) * dusk;
+    col = mix(col, amber, rim * transmitted * .89);
+    col = mix(col, core, inner * transmitted);
+    col += uHDR * transmitted * (core * inner * 1.9 + amber * rim * .85);
 
     if (uNight > .001) {
-      vec2 angular = vec2(azimuth, asin(clamp(altitude, -1.0, 1.0)));
-      float mist = fbm(angular * vec2(9.0, 21.0) + 6.5);
+      float mist = fbm3(advected * vec3(14.0,19.0,14.0) + 6.5);
       vec3 plane = normalize(vec3(.38,.78,.43));
       float galaxy = exp(-pow(dot(dir,plane)*6.9,2.0)) * (.24+.76*mist);
       float visibility = smoothstep(.015,.22,altitude);
-      float stars = starField(angular, 74.0, .79)*.92 + starField(angular+83.7, 129.0, .81)*.48;
+      float stars = 0.0;
+      if (uProbe < .5) {
+        stars = starField(dir, 63.0, vec3(7.2,11.7,3.0), .76) * .97
+          + starField(dir, 119.0, vec3(83.7,62.2,13.4), .78) * .51;
+      }
       col += (vec3(.28,.32,.54)*galaxy*.27
          + vec3(.69,.77,1.0)*stars*(.76 + galaxy*.55)) * visibility * uNight;
     }
 
-    col += (hash(gl_FragCoord.xy)*2.0 - 1.0) * .008;
+    col += (hash3(vec3(gl_FragCoord.xy,0.0))*2.0 - 1.0) * .008 * (1.0 - uProbe);
     gl_FragColor = vec4(max(col, 0.0), 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -89,12 +126,17 @@ const skyFragment = /* glsl */ `
 `;
 
 const terrainVertex = /* glsl */ `
+  #include <common>
+  #include <shadowmap_pars_vertex>
   attribute float aTrail;
   varying vec3 vWorld;
   varying vec3 vNormal;
   varying float vTrail;
   void main() {
-    vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vec3 transformedNormal = normalMatrix * normal;
+    #include <shadowmap_vertex>
+    vWorld = worldPosition.xyz;
     vNormal = normalize(mat3(modelMatrix) * normal);
     vTrail = aTrail;
     gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
@@ -102,6 +144,11 @@ const terrainVertex = /* glsl */ `
 `;
 
 const terrainFragment = /* glsl */ `
+  #include <common>
+  #include <packing>
+  #include <lights_pars_begin>
+  #include <shadowmap_pars_fragment>
+  #include <shadowmask_pars_fragment>
   uniform vec3 uTurf;
   uniform vec3 uFog;
   uniform vec3 uSun;
@@ -118,7 +165,8 @@ const terrainFragment = /* glsl */ `
     vec2 p = vWorld.xz;
     float broad = fbm(p*vec2(.18,.28));
     float fine = valueNoise(p*10.2);
-    float lights = .59+.43*max(0.0,dot(normalize(vNormal),uSunDirection));
+    float shadow = getShadowMask();
+    float lights = .58+.44*max(0.0,dot(normalize(vNormal),uSunDirection))*mix(.34,1.0,shadow);
     float fibers = texture2D(uPaper, p*.43).g;
     vec3 moss = uTurf * vec3(.48,.60,.36);
     vec3 ochre = uTurf * vec3(.90,.77,.43);
@@ -126,7 +174,7 @@ const terrainFragment = /* glsl */ `
     col *= (.79+.23*fine+.17*fibers)*lights;
     float trail = (1.0-smoothstep(.12,.8,vTrail)) * (.63+.38*valueNoise(p*2.3));
     vec3 soil = mix(vec3(.32,.225,.108), vec3(.074,.085,.115), uNight);
-    col = mix(col, soil*(.61+.38*fine+.25*fibers), trail*.66);
+    col = mix(col, soil*(.61+.38*fine+.25*fibers)*mix(.72,1.0,shadow), trail*.66);
     col = mix(col, col*.46+uTurf*.13, uNight);
     float distanceFromEye = distance(cameraPosition, vWorld);
     float fog = 1.0-exp(-pow(distanceFromEye*uFogDensity,1.45));
@@ -197,7 +245,7 @@ export function addContactShadow(scene, x, z, width, depth, opacity = .38) {
 }
 
 function buildTerrain() {
-  const segments = 172;
+  const segments = 112;
   const geometry = new THREE.PlaneGeometry(2, 2, segments, segments).rotateX(-Math.PI / 2);
   const vertices = geometry.attributes.position;
   const normals = geometry.attributes.normal;
@@ -216,6 +264,21 @@ function buildTerrain() {
   return geometry;
 }
 
+const skyPalette = [['uZenith', 'zenith'], ['uHorizon', 'horizon'], ['uLower', 'lower'], ['uSun', 'sun']];
+
+function lightingAt(minutes) {
+  const left = minutes < DEFAULT_TIME ? LIGHTING[0] : LIGHTING[1];
+  const right = minutes < DEFAULT_TIME ? LIGHTING[1] : LIGHTING[2];
+  return [left, right, THREE.MathUtils.smoothstep(minutes, left.minutes, right.minutes)];
+}
+
+function paintSky(uniforms, minutes, left, right, mix) {
+  for (const [uniform, key] of skyPalette) uniforms[uniform].value.copy(left[key]).lerp(right[key], mix);
+  uniforms.uSunDirection.value.copy(left.sunPosition).lerp(right.sunPosition, mix).normalize();
+  uniforms.uNight.value = THREE.MathUtils.lerp(left.night, right.night, mix);
+  uniforms.uSunset.value = Math.exp(-(((minutes - DEFAULT_TIME) / 85) ** 2));
+}
+
 export function createEnvironment(scene, paper) {
   const uniforms = {
     uZenith: { value: new THREE.Color() },
@@ -227,18 +290,24 @@ export function createEnvironment(scene, paper) {
     uFog: { value: new THREE.Color() },
     uFogDensity: { value: 0 },
     uNight: { value: 0 },
+    uSunset: { value: 0 },
     uTime: { value: 0 },
+    uHDR: { value: 0 },
+    uProbe: { value: 0 },
     uPaper: { value: paper },
   };
   const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 40, 22), new THREE.ShaderMaterial({
     uniforms, vertexShader: skyVertex, fragmentShader: skyFragment,
-    side: THREE.BackSide, depthWrite: false, fog: false,
+    side: THREE.BackSide, depthTest: true, depthFunc: THREE.LessEqualDepth, depthWrite: false, fog: false,
   }));
+  sky.name = '三维天空';
   sky.frustumCulled = false;
-  sky.renderOrder = -100;
+  sky.renderOrder = 1;
   const terrain = new THREE.Mesh(buildTerrain(), new THREE.ShaderMaterial({
-    uniforms, vertexShader: terrainVertex, fragmentShader: terrainFragment,
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...uniforms },
+    vertexShader: terrainVertex, fragmentShader: terrainFragment, lights: true,
   }));
+  terrain.receiveShadow = true;
 
   const fog = new THREE.FogExp2(0xe4cc8e, .0145);
   const daylight = new THREE.DirectionalLight();
@@ -246,33 +315,25 @@ export function createEnvironment(scene, paper) {
   const bounce = new THREE.DirectionalLight(0xe2b285, .27);
   bounce.position.set(2, 3, 5);
   scene.fog = fog;
-  scene.add(sky, terrain, daylight, hemisphere, bounce);
+  scene.add(sky, terrain, daylight, daylight.target, hemisphere, bounce);
 
   let time = DEFAULT_TIME;
   let targetTime = time;
   let nightMix = 0;
   let wind = 1;
-  const sunDirection = uniforms.uSunDirection.value;
-
   function update(dt, elapsed, camera) {
     time = THREE.MathUtils.damp(time, targetTime, 3.3, dt);
     if (Math.abs(time - targetTime) < .025) time = targetTime;
-    const left = time < DEFAULT_TIME ? LIGHTING[0] : LIGHTING[1];
-    const right = time < DEFAULT_TIME ? LIGHTING[1] : LIGHTING[2];
-    const mix = THREE.MathUtils.smoothstep(time, left.minutes, right.minutes);
-    for (const [uniform, key] of [
-      ['uZenith', 'zenith'], ['uHorizon', 'horizon'], ['uLower', 'lower'],
-      ['uTurf', 'turf'], ['uSun', 'sun'], ['uFog', 'fog'],
-    ]) {
+    const [left, right, mix] = lightingAt(time);
+    paintSky(uniforms, time, left, right, mix);
+    for (const [uniform, key] of [['uTurf', 'turf'], ['uFog', 'fog']]) {
       uniforms[uniform].value.copy(left[key]).lerp(right[key], mix);
     }
-    nightMix = THREE.MathUtils.lerp(left.night, right.night, mix);
+    nightMix = uniforms.uNight.value;
     wind = THREE.MathUtils.lerp(left.wind, right.wind, mix);
-    uniforms.uNight.value = nightMix;
     uniforms.uTime.value = elapsed;
     sky.position.copy(camera.position);
-    daylight.position.copy(left.sunPosition).lerp(right.sunPosition, mix);
-    sunDirection.copy(daylight.position).normalize();
+    if (!daylight.castShadow) daylight.position.copy(left.sunPosition).lerp(right.sunPosition, mix);
     daylight.color.copy(uniforms.uSun.value);
     daylight.intensity = THREE.MathUtils.lerp(left.sunPower, right.sunPower, mix);
     fog.density = THREE.MathUtils.lerp(left.fogDensity, right.fogDensity, mix);
@@ -280,18 +341,35 @@ export function createEnvironment(scene, paper) {
     fog.color.copy(uniforms.uFog.value);
     hemisphere.color.copy(left.hemi).lerp(right.hemi, mix);
     hemisphere.groundColor.copy(left.ambientGround).lerp(right.ambientGround, mix);
-    hemisphere.intensity = THREE.MathUtils.lerp(left.ambientPower, right.ambientPower, mix);
+    hemisphere.intensity = THREE.MathUtils.lerp(left.ambientPower, right.ambientPower, mix) * (1 - .16 * uniforms.uHDR.value);
     bounce.color.set(0xe2b285).lerp(right.hemi, .8 * nightMix);
     bounce.intensity = THREE.MathUtils.lerp(.27, .13, nightMix);
   }
 
   return {
-    terrain, uniforms, update,
+    terrain, daylight, uniforms, update,
+    get minutes() { return time; },
     get nightMix() { return nightMix; },
     get wind() { return wind; },
     setTime(minutes, immediate = false) {
       targetTime = THREE.MathUtils.clamp(minutes, LIGHTING[0].minutes, LIGHTING[2].minutes);
       if (immediate) time = targetTime;
+    },
+    makeSkyProbe() {
+      const capture = new THREE.Scene();
+      const palette = Object.fromEntries(skyPalette.map(([key]) => [key, { value: new THREE.Color() }]));
+      const probe = {
+        ...palette, uSunDirection: { value: new THREE.Vector3() }, uNight: { value: 0 }, uSunset: { value: 0 },
+        uTime: { value: 0 }, uHDR: { value: .78 }, uProbe: { value: 1 },
+      };
+      const sample = new THREE.Mesh(sky.geometry, new THREE.ShaderMaterial({
+        uniforms: probe, vertexShader: skyVertex, fragmentShader: skyFragment,
+        side: THREE.BackSide, depthTest: true, depthFunc: THREE.LessEqualDepth, depthWrite: false,
+        fog: false, toneMapped: false,
+      }));
+      sample.frustumCulled = false;
+      capture.add(sample);
+      return { scene: capture, setTime(minutes) { paintSky(probe, minutes, ...lightingAt(minutes)); } };
     },
   };
 }

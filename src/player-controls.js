@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { PointerLockControls } from '../vendor/three/addons/controls/PointerLockControls.js';
-import { CLASSIC_VIEW, LANDMARKS, WALK_RADIUS, getTerrainHeight, groundPosition } from './config.js';
+import { CLASSIC_VIEW, LANDMARKS, SUNSET_POSITION, WALK_RADIUS, getTerrainHeight, groundPosition } from './config.js?v=9';
 
 const movementKeys = new Set([
   'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
@@ -100,6 +100,17 @@ export function createPlayer(camera, canvas, { canMove, onBoundary, onCrouch }) 
     poseCamera.position.copy(groundPosition(-1.02, .69, .48));
     poseCamera.lookAt(groundPosition(.10, -3.0, .56));
     travelTo(poseCamera.position.clone(), poseCamera.quaternion.clone(), .48, 'sit', 980);
+  }
+
+  function sitForSunset() {
+    clearInput();
+    const vertical = camera.aspect < 1.05;
+    const seat = groundPosition(vertical ? -1.62 : -2.55, vertical ? 5.07 : 3.72, .48);
+    const actors = groundPosition(.02, .06, .77).sub(seat).normalize();
+    const dusk = SUNSET_POSITION.clone().sub(seat).normalize();
+    poseCamera.position.copy(seat);
+    poseCamera.lookAt(actors.lerp(dusk, .46).add(seat));
+    travelTo(seat, poseCamera.quaternion.clone(), .48, 'sit', 1320);
   }
 
   function stand() {
@@ -257,7 +268,7 @@ export function createPlayer(camera, canvas, { canMove, onBoundary, onCrouch }) 
   }
 
   return {
-    step, reset, sit, stand, clearInput, requestLock, releaseLock, toggleCrouch,
+    step, reset, sit, sitForSunset, stand, clearInput, requestLock, releaseLock, toggleCrouch,
     setTouch(code, enabled) {
       if (enabled && canMove()) touchKeys.add(code);
       if (!enabled) touchKeys.delete(code);

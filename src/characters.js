@@ -1,10 +1,10 @@
 import * as THREE from '../vendor/three/three.module.min.js';
-import { LANDMARKS, groundPosition } from './config.js';
-import { addContactShadow } from './environment.js';
+import { LANDMARKS, groundPosition } from './config.js?v=9';
+import { addContactShadow } from './environment.js?v=9';
 import {
   HERO_MODELS, canUpgradeTo8K, estimateHeroBytes, getRequestedQuality,
   harmonizeHeroMaterials, loadHeroModel, mountModelDebug,
-} from './character-models.js?v=5';
+} from './character-models.js?v=9';
 
 function createScarf(parent, environment) {
   const positions = [];
@@ -166,9 +166,9 @@ function releaseCharacter(root, paper) {
 }
 
 export function createCharacters(scene, texture, environment, {
-  maxAnisotropy, maxTextureSize, onProgress = () => {}, prepare,
+  maxAnisotropy, maxTextureSize, onProgress = () => {}, prepare, onMount,
 }) {
-  const firstTier = getRequestedQuality() === '8k' ? '8k' : '2k';
+  const firstTier = getRequestedQuality() === '8k' && canUpgradeTo8K(maxTextureSize) ? '8k' : '2k';
   const calibration = {
     prince: { ...HERO_MODELS.prince, offset: [...HERO_MODELS.prince.offset], scarfAnchor: [...HERO_MODELS.prince.scarfAnchor] },
     fox: { ...HERO_MODELS.fox, offset: [...HERO_MODELS.fox.offset] },
@@ -252,6 +252,7 @@ export function createCharacters(scene, texture, environment, {
     actors[id] = actor;
     scene.add(actor.slot);
     if (previous) releaseCharacter(previous.slot, texture);
+    onMount?.();
   }
 
   async function loadInitialPair() {

@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.module.min.js';
-import { LANDMARKS, LIGHTING, groundPosition } from './config.js';
+import { LANDMARKS, LIGHTING, ROSE_VALLEY, groundPosition } from './config.js?v=9';
 
 const STORIES = [
   {
@@ -18,7 +18,7 @@ const STORIES = [
     action: '听听风铃',
   },
   {
-    id: 'plane', title: '飞行员的双翼机', prompt: '查看飞行员的怀表', paper: '停在四点的怀表', height: .64, aim: 1.19, range: 4.6,
+    id: 'plane', title: '飞行员的双翼机', prompt: '查看飞行员的怀表', paper: '停在四点的怀表', height: .73, aim: 1.06, range: 4.6, target: [.83, .89],
     lines: ['机翼下面压着一只铜怀表，指针停在四点。表盖里夹着一小片麦叶，已经干成了金色。'],
   },
   {
@@ -30,7 +30,31 @@ const STORIES = [
   },
   {
     id: 'b612', title: '天际的 B612', prompt: '抬头看看 B612', height: .69, aim: .83, range: 4.0,
-    lines: ['沿着灯笼望向远处，黄昏里悬着一颗小星球。两座火山旁，有一点玫瑰红。'],
+    lines: ['沿着灯笼望向远处，黄昏里悬着一颗小星球。两座火山还暖着，第三座已经凉了。小椅子旁留着一点玫瑰红。'],
+  },
+  {
+    id: 'well', title: '沙漠星光水井', prompt: '摇动辘轳打一桶星光', paper: '藏在麦田深处的井', height: .88, aim: .69, range: 4.5,
+    lines: ['辘轳转过半圈，井口才传出轻响。等水桶浮上来，几颗星还在水面上摇晃。',
+      '走过那么多路，我原以为自己只想喝水。听见这口井的声音，才发现我也在等有人应一声。'],
+  },
+  {
+    id: 'lamp', title: '点灯人孤岛街灯', prompt: '替点灯人点亮或熄灭街灯', paper: '一分钟一次日落', height: 1.25, aim: 1.25, range: 5.6,
+    lines: ['点灯人靠着梯子打了个盹。那一分钟里，太阳落下去，街灯也没有急着亮。',
+      '你替他守了一小会儿。醒来时，他先问你有没有错过晚霞。'],
+  },
+  {
+    id: 'sheep', title: '装小羊的纸箱', prompt: '贴近圆孔听箱子里的声音', paper: '箱子里睡着一只小羊', height: .40, aim: .54, range: 3.6,
+    lines: ['纸箱里响了一声很轻的铃，随后又安静下来。第三个圆孔吹出一点暖气。',
+      '你把手从箱盖上收了回来。它睡得正好，等醒了再告诉你自己长什么样。'],
+  },
+  {
+    id: 'garden', title: '五千朵玫瑰园', prompt: '沿小径走进玫瑰花谷', paper: '五千朵与唯一一朵',
+    height: .69, aim: 1.50, range: 4.25, target: [ROSE_VALLEY.entrance[0] - ROSE_VALLEY.x, ROSE_VALLEY.entrance[1] - ROSE_VALLEY.z],
+    lines: ['整座园子在一阵风里低下头。你想起山坡上那株玫瑰，她撑着玻璃罩的一角，也在等这一阵风。',
+      '你走出围栏时，记得的还是那片早晨给她浇水时弄湿的袖口。'],
+  },
+  {
+    id: 'chair', title: '四十四次日落的小木椅', prompt: '把椅子往后挪一点', height: .55, aim: .54, range: 3.5,
   },
 ];
 
@@ -38,7 +62,7 @@ const guide = [
   ['W A S D / 方向键', '移动'], ['拖动 / 单击场景', '环顾 / 锁定鼠标'],
   ['Shift / Space', '轻跑 / 小跳'], ['C / R', '蹲下 / 回到山坡'],
   ['E / Esc', '互动 / 释放鼠标或关纸笺'],
-  ['M', '静音 / 恢复声音'],
+  ['M', '静音 / 恢复声音'], ['P', '保存麦田明信片'],
 ];
 const STORAGE = 'little-prince-memo-v1';
 const collectable = STORIES.filter(story => story.paper);
@@ -60,7 +84,7 @@ function element(tag, text, settings) {
   return node;
 }
 
-export function createInteractions(camera, player, audio, { isPlaying, setTime, getTime, focusScene, letterOverlay }) {
+export function createInteractions(camera, player, audio, { isPlaying, setTime, getTime, focusScene, letterOverlay, landmarks }) {
   const dialog = document.querySelector('#paper-dialog');
   const tray = document.querySelector('#journal');
   const count = document.querySelector('#journal-count');
@@ -73,8 +97,9 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
   const collected = savedPapers();
   const sensors = STORIES.map(story => {
     const place = LANDMARKS[story.id];
-    const center = groundPosition(place.x, place.z, story.height);
-    return { story, place, center, area: new THREE.Sphere(center, story.aim) };
+    const [x, z] = story.target ?? [0, 0];
+    const center = groundPosition(place.x + x, place.z + z, story.height);
+    return { story, center, area: new THREE.Sphere(center, story.aim) };
   });
   const ray = new THREE.Ray();
   const direction = new THREE.Vector3();
@@ -82,6 +107,7 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
   let targeted;
   let shown = '';
   let focusTarget;
+  let effectTimer;
 
   function anyPaperOpen() {
     return dialog.open || letterOverlay.isActive;
@@ -92,15 +118,19 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
     tray.setAttribute('aria-label', `故事纸笺，已收集 ${collected.size} 张，共 ${collectable.length} 张`);
   }
 
+  function showPaperContent(heading, label, contents, buttons) {
+    title.textContent = heading;
+    kicker.textContent = label;
+    body.replaceChildren(...contents);
+    actions.replaceChildren(...buttons);
+  }
+
   function showPaper(heading, label, contents, buttons = []) {
     if (anyPaperOpen()) return;
     focusTarget = document.activeElement;
     player.clearInput();
     player.releaseLock();
-    title.textContent = heading;
-    kicker.textContent = label;
-    body.replaceChildren(...contents);
-    actions.replaceChildren(...buttons);
+    showPaperContent(heading, label, contents, buttons);
     dialog.showModal();
   }
 
@@ -119,22 +149,33 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
       const found = collected.has(story.id);
       const row = element('li');
       row.dataset.found = String(found);
-      if (story.id === 'letter' && found) {
+      if (found) {
         const button = element('button', '', { type: 'button', className: 'journal-reopen' });
-        button.setAttribute('aria-label', '重读远方旅人的信');
+        button.setAttribute('aria-label', `重读${story.paper}`);
         button.append(element('span', story.paper), element('span', '重读'));
         button.addEventListener('click', () => {
-          dialog.close();
-          letterOverlay.open(() => tray.focus({ preventScroll: true }));
+          if (story.id === 'letter') {
+            dialog.close();
+            letterOverlay.open(() => tray.focus({ preventScroll: true }));
+          } else {
+            showPaperContent(story.title, story.paper, story.lines.map(line => element('p', line)),
+              [action('返回故事纸笺', openJournal, false)]);
+            actions.firstElementChild?.focus();
+          }
         });
         row.append(button);
       } else {
-        row.append(element('span', found ? story.paper : story.title),
-          element('span', found ? '已收集' : '待寻访'));
+        row.append(element('span', story.title), element('span', '待寻访'));
       }
       list.append(row);
     }
-    showPaper('故事纸笺', `已收集 ${collected.size} / ${collectable.length} 张`, [list]);
+    const label = `已收集 ${collected.size} / ${collectable.length} 张`;
+    if (dialog.open) {
+      showPaperContent('故事纸笺', label, [list], []);
+      list.querySelector('button')?.focus();
+    } else {
+      showPaper('故事纸笺', label, [list]);
+    }
   }
 
   function openGuide() {
@@ -158,8 +199,8 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
     let best;
     let score = Infinity;
     for (const sensor of sensors) {
-      const { place, story, center, area } = sensor;
-      const distance = Math.hypot(place.x - camera.position.x, place.z - camera.position.z);
+      const { story, center, area } = sensor;
+      const distance = Math.hypot(center.x - camera.position.x, center.z - camera.position.z);
       if (distance > story.range) continue;
       const face = toTarget.copy(center).sub(camera.position).normalize().dot(direction);
       const hit = ray.intersectsSphere(area);
@@ -174,13 +215,20 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
   }
 
   function activate() {
-    if (!isPlaying() || anyPaperOpen() || player.isMovingCamera) return;
+    if (!isPlaying() || anyPaperOpen() || effectTimer || player.isMovingCamera) return;
     if (player.isSitting) {
       player.stand();
       return;
     }
     const story = pickStory();
     if (!story) return;
+    if (story.id === 'chair') {
+      landmarks.moveChair();
+      setTime(LIGHTING[1].minutes - 4);
+      player.sitForSunset();
+      audio.chime(true);
+      return;
+    }
     if (story.paper && !collected.has(story.id)) {
       collected.add(story.id);
       try { localStorage.setItem(STORAGE, JSON.stringify([...collected])); } catch {}
@@ -189,6 +237,21 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
     if (story.id === 'letter') {
       letterOverlay.open(focusScene);
       return;
+    }
+    let delay = 0;
+    let response;
+    if (story.id === 'well') {
+      landmarks.drawWater();
+      audio.drawWater();
+      delay = 1030;
+    } else if (story.id === 'lamp') {
+      response = landmarks.toggleLamp() ? '灯焰一点一点亮了起来。' : '灯光收进灯罩，剩下远处的星。';
+      audio.chime();
+      delay = 590;
+    } else if (story.id === 'sheep') {
+      landmarks.listenToSheep();
+      audio.hearSheep();
+      delay = 760;
     }
     const buttons = [];
     if (story.id === 'prince' || story.id === 'fox') {
@@ -202,8 +265,20 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
         audio.chime(true);
       }));
     }
-    showPaper(story.title, story.paper || '山坡上的星球', story.lines.map(line => element('p', line)), buttons);
-    audio.chime();
+    const showStory = () => {
+      const lines = response ? [response, ...story.lines] : story.lines;
+      showPaper(story.title, story.paper || '山坡上的星球', lines.map(line => element('p', line)), buttons);
+    };
+    if (delay) {
+      player.clearInput();
+      effectTimer = setTimeout(() => {
+        effectTimer = undefined;
+        if (isPlaying()) showStory();
+      }, delay);
+    } else {
+      showStory();
+      audio.chime();
+    }
   }
 
   prompt.addEventListener('click', activate);
@@ -216,7 +291,7 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
   });
   window.addEventListener('keydown', event => {
     if (event.code !== 'KeyE' || event.repeat || event.altKey || event.metaKey || event.ctrlKey) return;
-    if (letterOverlay.isActive || event.target instanceof HTMLInputElement) return;
+    if (letterOverlay.isActive || event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable]')) return;
     event.preventDefault();
     if (dialog.open) dialog.close();
     else activate();
@@ -224,9 +299,9 @@ export function createInteractions(camera, player, audio, { isPlaying, setTime, 
   showCount();
 
   return {
-    get isOpen() { return anyPaperOpen(); },
+    get isOpen() { return anyPaperOpen() || Boolean(effectTimer); },
     update() {
-      const available = isPlaying() && !anyPaperOpen();
+      const available = isPlaying() && !anyPaperOpen() && !effectTimer;
       targeted = available && !player.isSitting ? pickStory() : undefined;
       const label = player.isSitting && !player.isMovingCamera ? '起身继续漫步' : targeted?.prompt;
       prompt.hidden = !available || !label;

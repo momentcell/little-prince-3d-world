@@ -1,6 +1,10 @@
-import { seededRandom } from './config.js';
+import { LANDMARKS, seededRandom } from './config.js?v=9';
 
 const pentatonic = [261.63, 293.66, 329.63, 392, 440, 523.25, 587.33];
+const windRecording = new URL('../assets/audio/wheat-wind.mp3?v=9', import.meta.url);
+const chimeRecording = new URL('../assets/audio/wind-chimes.mp3?v=9', import.meta.url);
+const windLevel = strength => .55 + .30 * Math.max(0, Math.min(1, (strength - .60) / .40));
+const windBrightness = strength => 1350 + 1450 * strength;
 
 export function createAudio() {
   const random = seededRandom(612);
@@ -8,12 +12,27 @@ export function createAudio() {
   let master;
   let windGain;
   let windFilter;
+  let proceduralMix;
+  let proceduralWind;
+  let breathingWind;
+  let windMusicGain;
+  let windMusicFilter;
+  let chimes;
+  let chimeDecode;
   let noise;
   let paperNoise;
   let muted = false;
   let active = false;
+  let unlocked = false;
   let resuming;
   let wind = 1;
+  let nextAmbience = 0;
+  const ambience = [
+    { place: LANDMARKS.garden, reach: 11.8, notes: [5, 6, 4], octave: 2, level: .034, gap: 5.5, chime: .32 },
+    { place: LANDMARKS.well, reach: 6.7, notes: [6, 3, 1], octave: 1, level: .032, gap: 4.1 },
+    { place: LANDMARKS.lamp, reach: 5.6, notes: [0, 2, 0], octave: .5, level: .034, gap: 4.8, lamp: true },
+    { place: LANDMARKS.rose, reach: 5.4, notes: [4, 6, 5], octave: 2, level: .031, gap: 6.0, chime: .27 },
+  ];
 
   function initialize() {
     const Audio = window.AudioContext || window.webkitAudioContext;
@@ -22,6 +41,16 @@ export function createAudio() {
     master = context.createGain();
     master.gain.value = 0;
     master.connect(context.destination);
+    for (const spot of ambience) {
+      spot.pan = context.createStereoPanner?.();
+      spot.pan?.connect(master);
+      if (spot.chime) {
+        spot.proximity = context.createGain();
+        spot.proximity.gain.value = 0;
+        spot.proximity.connect(spot.pan || master);
+      }
+      spot.next = 0;
+    }
     noise = context.createBuffer(1, context.sampleRate * 3, context.sampleRate);
     paperNoise = context.createBuffer(1, Math.ceil(context.sampleRate * .46), context.sampleRate);
     const data = noise.getChannelData(0);
@@ -33,25 +62,53 @@ export function createAudio() {
       smooth = smooth * .82 + white * .18;
       data[index] = .68 * smooth + .32 * white;
     }
-    const source = context.createBufferSource();
-    source.buffer = noise;
-    source.loop = true;
+    proceduralWind = context.createBufferSource();
+    proceduralWind.buffer = noise;
+    proceduralWind.loop = true;
     windFilter = context.createBiquadFilter();
     windFilter.type = 'lowpass';
-    windFilter.frequency.value = 468;
+    windFilter.frequency.value = 280 + wind * 340;
     const low = context.createBiquadFilter();
     low.type = 'highpass';
     low.frequency.value = 43;
     windGain = context.createGain();
-    windGain.gain.value = .30;
-    source.connect(low).connect(windFilter).connect(windGain).connect(master);
-    const breath = context.createOscillator();
-    breath.frequency.value = .15;
+    windGain.gain.value = .19 + wind * .12;
+    proceduralMix = context.createGain();
+    proceduralWind.connect(low).connect(windFilter).connect(windGain).connect(proceduralMix).connect(master);
+    breathingWind = context.createOscillator();
+    breathingWind.frequency.value = .15;
     const modulation = context.createGain();
     modulation.gain.value = .095;
-    breath.connect(modulation).connect(windGain.gain);
-    source.start();
-    breath.start();
+    breathingWind.connect(modulation).connect(windGain.gain);
+    proceduralWind.start();
+    breathingWind.start();
+  }
+
+  async function decodeRecording(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('Audio recording unavailable');
+    return context.decodeAudioData(await response.arrayBuffer());
+  }
+
+  function startRecordedWind(buffer) {
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    windMusicFilter = context.createBiquadFilter();
+    windMusicFilter.type = 'lowpass';
+    windMusicFilter.frequency.value = windBrightness(wind);
+    windMusicGain = context.createGain();
+    windMusicGain.gain.value = windLevel(wind);
+    const fade = context.createGain();
+    source.connect(windMusicFilter).connect(windMusicGain).connect(fade).connect(master);
+    const at = context.currentTime;
+    fade.gain.setValueAtTime(0, at);
+    fade.gain.linearRampToValueAtTime(1, at + 1.2);
+    source.start(at);
+    proceduralMix.gain.setValueAtTime(1, at);
+    proceduralMix.gain.linearRampToValueAtTime(0, at + 1.2);
+    proceduralWind.stop(at + 1.22);
+    breathingWind.stop(at + 1.22);
   }
 
   function volume() {
@@ -75,13 +132,21 @@ export function createAudio() {
 
   async function enable() {
     if (resuming) return resuming;
-    if (context?.state === 'running') return true;
-    if (navigator.userActivation?.isActive === false) return false;
+    if (document.hidden) return false;
+    if (unlocked && context?.state === 'running') return true;
+    if (!unlocked && navigator.userActivation?.isActive === false) return false;
     try {
       if (!context) initialize();
       resuming = context.resume().then(() => {
-        volume();
-        return context.state === 'running';
+        if (context.state !== 'running') return false;
+        if (!unlocked) {
+          unlocked = true;
+          void decodeRecording(windRecording).then(startRecordedWind).catch(() => {});
+          chimeDecode = decodeRecording(chimeRecording).then(buffer => { chimes = buffer; }).catch(() => {});
+        }
+        if (document.hidden) syncVisibility();
+        else volume();
+        return !document.hidden;
       }).catch(() => false).finally(() => { resuming = undefined; });
       return resuming;
     } catch {
@@ -89,7 +154,37 @@ export function createAudio() {
     }
   }
 
-  function playNotes(notes, start, spacing, octave, loudness) {
+  function syncVisibility() {
+    if (!unlocked) return;
+    if (document.hidden) {
+      volume();
+      void context.suspend().catch(() => {});
+    } else {
+      void context.resume().then(volume).catch(() => {});
+    }
+  }
+
+  function playChimeClip(min, max, level, fadeIn, fadeOut, destination = master) {
+    if (!chimes) return false;
+    const rate = .97 + random() * .06;
+    const duration = Math.min(min + random() * (max - min), chimes.duration / rate);
+    if (duration < fadeIn + fadeOut) return false;
+    const offset = random() * Math.min(10, Math.max(0, chimes.duration - duration * rate));
+    const at = context.currentTime;
+    const source = context.createBufferSource();
+    source.buffer = chimes;
+    source.playbackRate.value = rate;
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(level, at + fadeIn);
+    gain.gain.setValueAtTime(level, at + duration - fadeOut);
+    gain.gain.linearRampToValueAtTime(0, at + duration);
+    source.connect(gain).connect(destination);
+    source.start(at, offset, duration * rate);
+    return true;
+  }
+
+  function playNotes(notes, start, spacing, octave, loudness, duration = .85, destination = master) {
     for (const [index, note] of notes.entries()) {
       const at = start + index * spacing;
       const voice = context.createOscillator();
@@ -100,18 +195,24 @@ export function createAudio() {
       const overtone = context.createGain();
       overtone.gain.value = .18;
       over.connect(overtone).connect(gain);
-      voice.connect(gain).connect(master);
+      voice.connect(gain).connect(destination);
       gain.gain.setValueAtTime(.0005, at);
       gain.gain.exponentialRampToValueAtTime(loudness / (1 + index * .18), at + .014);
-      gain.gain.exponentialRampToValueAtTime(.0005, at + .85);
+      gain.gain.exponentialRampToValueAtTime(.0005, at + duration);
       voice.start(at);
       over.start(at);
-      voice.stop(at + .88);
-      over.stop(at + .88);
+      voice.stop(at + duration + .03);
+      over.stop(at + duration + .03);
     }
   }
 
-  document.addEventListener('visibilitychange', volume);
+  function chime(melody = false) {
+    if (!ready()) return;
+    if (melody ? playChimeClip(3.8, 4.8, .70, .15, .9) : playChimeClip(1.8, 2.4, .48, .12, .7)) return;
+    playNotes(melody ? [2, 4, 6, 5, 3] : [3, 5, 6], context.currentTime, .103, 2, .064);
+  }
+
+  document.addEventListener('visibilitychange', syncVisibility);
 
   return {
     enable,
@@ -126,11 +227,45 @@ export function createAudio() {
       volume();
     },
     setWind(strength) {
-      if (Math.abs(wind - strength) < .015 || !context) return;
+      if (Math.abs(wind - strength) < .015) return;
       wind = strength;
+      if (!context) return;
       const time = context.currentTime;
       windGain.gain.setTargetAtTime(.19 + wind * .12, time, .55);
       windFilter.frequency.setTargetAtTime(280 + wind * 340, time, .66);
+      windMusicGain?.gain.setTargetAtTime(windLevel(wind), time, .55);
+      windMusicFilter?.frequency.setTargetAtTime(windBrightness(wind), time, .66);
+    },
+    updateLandmarks(position, forward, elapsed, lampLit) {
+      if (!ready() || elapsed < nextAmbience) return;
+      nextAmbience = elapsed + .18;
+      for (const spot of ambience) {
+        if (spot.lamp && !lampLit) continue;
+        const dx = spot.place.x - position.x, dz = spot.place.z - position.z;
+        const distance = Math.hypot(dx, dz);
+        const gain = (1 - Math.min(1, distance / spot.reach)) ** 2;
+        const at = context.currentTime;
+        spot.proximity?.gain.setTargetAtTime(gain, at, .26);
+        if (gain < .014) continue;
+        spot.pan?.pan.setTargetAtTime((dx * -forward.z + dz * forward.x) / Math.max(1, distance) * .76, at, .28);
+        if (elapsed < spot.next) continue;
+        spot.next = elapsed + spot.gap + random() * 3.0;
+        if (spot.chime && playChimeClip(2.4, 3.1, spot.chime, .22, .9, spot.proximity)) continue;
+        const level = spot.proximity ? spot.level : Math.max(.001, spot.level * gain);
+        playNotes(spot.notes, at, .20, spot.octave, level, .70, spot.proximity || spot.pan || master);
+      }
+    },
+    shootingStar() {
+      if (ready()) playNotes([2, 5, 6, 4], context.currentTime, .11, 2, .031, 1.2);
+    },
+    drawWater() {
+      if (!ready()) return;
+      const at = context.currentTime;
+      playNotes([6, 4, 2], at, .13, 1.5, .038, .38);
+      playNotes([6, 4, 2], at + .31, .15, 1, .014, .53);
+    },
+    hearSheep() {
+      if (ready()) playNotes([1, 4, 3], context.currentTime, .17, 1, .044, .64);
     },
     step(weight) {
       if (!ready()) return;
@@ -148,9 +283,18 @@ export function createAudio() {
       source.connect(filter).connect(gain).connect(master);
       source.start(time, random() * 2.4, .23);
     },
-    chime(melody = false) {
-      if (!ready()) return;
-      playNotes(melody ? [2, 4, 6, 5, 3] : [3, 5, 6], context.currentTime, .103, 2, .064);
+    chime,
+    openingChime() {
+      if (chimes || !chimeDecode) {
+        chime();
+        return;
+      }
+      let timer;
+      const delay = new Promise(resolve => { timer = setTimeout(resolve, 320); });
+      void Promise.race([chimeDecode, delay]).then(() => {
+        clearTimeout(timer);
+        chime();
+      });
     },
     playPaperUnfold() {
       if (!ready()) return;
