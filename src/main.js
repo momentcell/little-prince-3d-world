@@ -2,14 +2,14 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { DEFAULT_TIME, describeTime, getTerrainHeight } from './config.js';
 import { createEnvironment, createPaperTexture } from './environment.js';
 import { createMeadow } from './meadow.js';
-import { createCharacters } from './characters.js';
+import { createCharacters } from './characters.js?v=5';
 import { createLandmarks } from './landmarks.js';
 import { createSparkLayer } from './splat-layer.js';
 import { createPlayer } from './player-controls.js';
 import { createInteractions } from './interactions.js';
 import { createAudio } from './audio.js';
 import { createLetterOverlay } from './letter-overlay.js';
-import { createCinematicTour } from './cinematic-tour.js';
+import { createCinematicTour } from './cinematic-tour.js?v=5';
 
 const select = id => document.getElementById(id);
 
@@ -20,6 +20,8 @@ export function boot() {
   const touch = select('touch-controls');
   const crouchButton = select('touch-crouch');
   const begin = select('begin');
+  const startupError = select('startup-error');
+  const loadProgress = select('hero-load-progress');
   const reset = select('reset-view');
   const range = select('time-range');
   const clock = select('time-value');
@@ -61,17 +63,29 @@ export function boot() {
   const paper = createPaperTexture();
   const environment = createEnvironment(scene, paper);
   const meadow = createMeadow(scene, environment.uniforms);
-  const characters = createCharacters(scene, paper, environment.uniforms, renderer.capabilities.getMaxAnisotropy(),
-    async hero => {
+  const characters = createCharacters(scene, paper, environment.uniforms, {
+    maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
+    maxTextureSize: renderer.capabilities.maxTextureSize,
+    onProgress(ratio) {
+      const percent = Math.floor(ratio * 100);
+      loadProgress.value = percent;
+      begin.firstChild.textContent = percent ? `正在铺开麦田 · ${percent}%` : '正在铺开麦田';
+    },
+    async prepare(hero, waitForIdle) {
       await renderer.compileAsync(hero, camera, scene);
+      if (waitForIdle) await waitForIdle();
+      if (context.isContextLost()) throw new Error('Hero shader warm-up interrupted');
       hero.traverse(node => {
         if (!node.isMesh) return;
         for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
           if (material.map) renderer.initTexture(material.map);
         }
       });
-      if (context.isContextLost()) throw new Error('Hero shader warm-up interrupted');
-    });
+      if (context.getError() !== context.NO_ERROR || context.isContextLost()) {
+        throw new Error('Hero texture upload interrupted');
+      }
+    },
+  });
   const landmarks = createLandmarks(scene, paper, environment.uniforms);
   const audio = createAudio();
   const audioGestures = new AbortController();
@@ -138,7 +152,7 @@ export function boot() {
   const splats = createSparkLayer(renderer, scene, getTerrainHeight);
 
   function enter(lock = true) {
-    if (playing) return;
+    if (playing || !world.hasAttribute('data-ready')) return;
     playing = true;
     world.dataset.entered = '';
     select('intro').inert = true;
@@ -154,13 +168,29 @@ export function boot() {
     onBegin: () => enter(false),
     onReturn: focusScene,
     onAspect: resize,
-    heroesReady: characters.ready,
     canStart: () => !contextLost && !interaction.isOpen && !player.isMovingCamera,
     announce,
     clearNotice,
   });
 
-  begin.addEventListener('click', () => enter());
+  function showStartupFailure() {
+    loadProgress.hidden = true;
+    startupError.textContent = '小王子与小狐狸还在赶来的路上，请检查网络后重试。';
+    startupError.hidden = false;
+    begin.firstChild.textContent = '重新迎接小王子';
+    begin.disabled = false;
+  }
+
+  begin.addEventListener('click', () => {
+    if (world.hasAttribute('data-ready')) {
+      enter();
+    } else {
+      begin.disabled = true;
+      startupError.hidden = true;
+      loadProgress.hidden = false;
+      void revealWhenReady(characters.retry()).catch(showStartupFailure);
+    }
+  });
   for (const type of ['pointerdown', 'pointerup', 'keydown']) {
     window.addEventListener(type, wakeAudio, { once: true, capture: true, signal: audioGestures.signal });
   }
@@ -253,18 +283,33 @@ export function boot() {
     contextLost = false;
     previous = performance.now();
     audio.setActive(true);
-    animationId = requestAnimationFrame(frame);
+    if (world.hasAttribute('data-ready')) animationId = requestAnimationFrame(frame);
   });
+
+  async function revealWhenReady(attempt) {
+    if (!await attempt) {
+      showStartupFailure();
+      return;
+    }
+    if (contextLost) {
+      await new Promise(resolve => canvas.addEventListener('webglcontextrestored', resolve, { once: true }));
+    }
+    previous = performance.now();
+    draw(previous);
+    world.dataset.ready = '';
+    loadProgress.hidden = true;
+    begin.firstChild.textContent = '进入麦田漫步';
+    begin.disabled = false;
+    range.disabled = false;
+    for (const button of presets) button.disabled = false;
+    tour.setHeroesReady();
+    animationId = requestAnimationFrame(frame);
+    void splats.start(camera);
+    void characters.startUpgrade(tour.whenIdle);
+  }
 
   setTime(DEFAULT_TIME);
   resize();
-  draw(start);
-  world.dataset.ready = '';
-  begin.firstChild.textContent = '进入麦田漫步';
-  begin.disabled = false;
-  range.disabled = false;
-  for (const button of presets) button.disabled = false;
   window.addEventListener('resize', resize);
-  animationId = requestAnimationFrame(frame);
-  void splats.start(camera);
+  return revealWhenReady(characters.ready);
 }

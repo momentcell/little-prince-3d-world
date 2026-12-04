@@ -159,6 +159,20 @@ h1 span {
 }
 .start-button:hover:not(:disabled) { background: #fff0c9; transform: translateY(-2px); }
 .start-button span { font-size: 1.3em; line-height: 1; }
+.hero-load-progress {
+  display: block;
+  width: min(13.5rem, 82%);
+  height: .2rem;
+  margin-top: .65rem;
+  border: 0;
+  border-radius: 2px;
+  appearance: none;
+  background: #21171065;
+  accent-color: var(--gold);
+}
+.hero-load-progress::-webkit-progress-bar { border-radius: 2px; background: #21171065; }
+.hero-load-progress::-webkit-progress-value { border-radius: 2px; background: var(--gold); }
+.hero-load-progress::-moz-progress-bar { border-radius: 2px; background: var(--gold); }
 .intro-keys { color: #fff0d2; font-size: .875rem; margin-top: 1.2rem; text-shadow: 0 1px 6px #201911; }
 kbd {
   display: inline-flex;

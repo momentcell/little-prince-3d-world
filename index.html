@@ -12,7 +12,7 @@
   <meta property="og:image" content="https://momentcell.github.io/little-prince-3d-world/assets/reference.jpg">
   <title>小王子与小狐狸 · 麦田漫步</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/style.css?v=5">
   <script type="importmap">
     {
       "imports": {
@@ -39,6 +39,7 @@
       <h1 id="title">小王子<span>与小狐狸</span></h1>
       <p class="intro-description">穿过金色麦田，去听风吹来的故事。</p>
       <button id="begin" type="button" class="start-button" disabled>正在铺开麦田<span aria-hidden="true">✧</span></button>
+      <progress id="hero-load-progress" class="hero-load-progress" max="100" value="0" aria-label="主角加载进度"></progress>
       <p class="intro-keys desktop-only"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动 <span class="tiny-dot"></span> 鼠标或拖动环顾</p>
       <p class="intro-keys touch-only">方向键移动 · 拖动场景环顾</p>
       <p id="startup-error" class="startup-error" role="alert" hidden></p>
@@ -130,11 +131,12 @@
   <script type="module">
     const start = document.querySelector('#begin');
     const error = document.querySelector('#startup-error');
-    import('./src/main.js').then(({ boot }) => boot()).catch((reason) => {
+    import('./src/main.js?v=5').then(({ boot }) => boot()).catch((reason) => {
       console.error(reason);
       start.replaceChildren('重试载入麦田');
       start.disabled = false;
       start.addEventListener('click', () => location.reload(), { once: true });
+      document.querySelector('#hero-load-progress').hidden = true;
       error.hidden = false;
       error.textContent = location.protocol === 'file:'
         ? '请用「启动3D场景.bat」打开本地页面。'

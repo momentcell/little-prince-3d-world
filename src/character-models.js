@@ -2,8 +2,8 @@ import { Color, MeshStandardMaterial, SRGBColorSpace } from '../vendor/three/thr
 
 export const HERO_MODELS = {
   prince: {
-    desktopUrl: './assets/models/prince.glb',
-    mobileUrl: './assets/models/prince-mobile.glb',
+    desktopUrl: './assets/models/prince.glb?v=5',
+    mobileUrl: './assets/models/prince-mobile.glb?v=5',
     scale: 1.0,
     yawOffset: 0,
     groundSink: -.014,
@@ -15,8 +15,8 @@ export const HERO_MODELS = {
     scarfYaw: .04,
   },
   fox: {
-    desktopUrl: './assets/models/fox.glb',
-    mobileUrl: './assets/models/fox-mobile.glb',
+    desktopUrl: './assets/models/fox.glb?v=5',
+    mobileUrl: './assets/models/fox-mobile.glb?v=5',
     scale: 1.0,
     yawOffset: 0,
     groundSink: -.012,
@@ -26,14 +26,21 @@ export const HERO_MODELS = {
   },
 };
 
-export function selectHeroQuality() {
+export function getRequestedQuality() {
   const param = new URLSearchParams(location.search).get('quality');
-  if (param === '8k' || param === 'desktop') return 'desktop';
-  if (param === 'mobile' || param === '2k') return 'mobile';
-  const coarse = matchMedia('(pointer: coarse)').matches;
-  const narrow = Math.min(window.innerWidth, window.innerHeight) < 700;
-  const lowMem = typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 4;
-  return (coarse || narrow || lowMem) ? 'mobile' : 'desktop';
+  if (param === '8k' || param === 'desktop') return '8k';
+  if (param === '2k' || param === 'mobile') return '2k';
+  return 'auto';
+}
+
+export function canUpgradeTo8K(maxTextureSize) {
+  const requested = getRequestedQuality();
+  if (requested !== 'auto') return requested === '8k';
+  if (!(maxTextureSize >= 8192)) return false;
+  if (matchMedia('(pointer: coarse)').matches || Math.min(innerWidth, innerHeight) < 700) return false;
+  if (typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 4) return false;
+  const connection = navigator.connection;
+  return !connection?.saveData && !['slow-2g', '2g'].includes(connection?.effectiveType);
 }
 
 const princeMotion = /* glsl */ `
@@ -132,34 +139,95 @@ export function harmonizeHeroMaterials(model, id, config, paper, environment, mo
   }
 }
 
-export async function loadHeroModel(config, quality) {
-  const url = new URL(config[`${quality}Url`], document.baseURI);
-  const controller = new AbortController();
-  const deadline = setTimeout(() => controller.abort(), 30000);
+const modelBytes = {
+  'prince-mobile.glb': 1542864,
+  'fox-mobile.glb': 1513448,
+  'prince.glb': 11922504,
+  'fox.glb': 11864316,
+};
+
+function modelURL(config, tier) {
+  return new URL(tier === '8k' ? config.desktopUrl : config.mobileUrl, document.baseURI);
+}
+
+export function estimateHeroBytes(config, tier) {
+  const filename = modelURL(config, tier).pathname.split('/').pop();
+  return modelBytes[filename] ?? (tier === '8k' ? 11900000 : 1540000);
+}
+
+async function readModelBytes(response, estimate, onProgress) {
+  if (!onProgress) return response.arrayBuffer();
+  const length = Number(response.headers.get('Content-Length'));
+  const encoding = response.headers.get('Content-Encoding');
+  // The stream contains decoded bytes. A compressed Content-Length counts wire bytes instead.
+  const total = (!encoding || encoding === 'identity') && length > 0 ? length : estimate;
+  onProgress(0, total);
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    const buffer = await response.arrayBuffer();
+    onProgress(buffer.byteLength, buffer.byteLength || total);
+    return buffer;
+  }
+
+  const chunks = [];
+  let loaded = 0;
   try {
-    const [{ GLTFLoader }, buffer] = await Promise.all([
-      import('../vendor/three/addons/loaders/GLTFLoader.js'),
-      fetch(url, { signal: controller.signal }).then(response => {
-        if (!response.ok) throw new Error('Hero model unavailable');
-        return response.arrayBuffer();
-      }),
-    ]);
-    const result = await new GLTFLoader().parseAsync(buffer, new URL('./', url).href);
-    return result.scene;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.byteLength;
+      onProgress(loaded, total);
+    }
   } finally {
-    clearTimeout(deadline);
-    controller.abort();
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(loaded);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  onProgress(loaded, loaded || total);
+  return bytes.buffer;
+}
+
+export async function loadHeroModel(config, tier, {
+  timeoutMs = tier === '8k' ? 120000 : 60000, retries = 2, onProgress,
+} = {}) {
+  const url = modelURL(config, tier);
+  const estimate = estimateHeroBytes(config, tier);
+  for (let attempt = 0; ; attempt++) {
+    onProgress?.(0, estimate);
+    const controller = new AbortController();
+    const deadline = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { signal: controller.signal, cache: attempt ? 'reload' : 'default' });
+      if (!response.ok) throw new Error('Hero model unavailable');
+      const buffer = await readModelBytes(response, estimate, onProgress);
+      clearTimeout(deadline);
+      const { GLTFLoader } = await import('../vendor/three/addons/loaders/GLTFLoader.js');
+      const result = await new GLTFLoader().parseAsync(buffer, new URL('./', url).href);
+      return result.scene;
+    } catch (error) {
+      controller.abort();
+      if (attempt >= retries) throw error;
+    } finally {
+      clearTimeout(deadline);
+    }
+    await new Promise(resolve => setTimeout(resolve, 1500 * 2 ** attempt));
   }
 }
 
-export function mountModelDebug(calibration, quality, onChange) {
+export function mountModelDebug(calibration, tier, onChange) {
   if (new URLSearchParams(location.search).get('modeldebug') !== '1') return;
 
   const panel = document.createElement('aside');
   panel.className = panel.id = 'model-debug';
   panel.setAttribute('aria-label', '主角对位调试');
   const title = document.createElement('h2');
-  title.textContent = `主角对位 · ${quality === 'desktop' ? '8K' : '2K'}`;
+  const showTier = value => { title.textContent = `主角对位 · ${value.toUpperCase()}`; };
+  showTier(tier);
   panel.append(title);
 
   function field(parent, id, label, record, key, step = .001, min) {
@@ -235,4 +303,5 @@ export function mountModelDebug(calibration, quality, onChange) {
   });
   panel.append(copy, result, text);
   document.getElementById('world').append(panel);
+  return showTier;
 }

@@ -158,7 +158,7 @@ function prepareRecorder(capture, output, onInterrupted) {
 }
 
 export function createCinematicTour(world, camera, player, letterOverlay, {
-  getTime, setTime, onBegin, onReturn, onAspect, canStart, announce, clearNotice, heroesReady,
+  getTime, setTime, onBegin, onReturn, onAspect, canStart, announce, clearNotice,
 }) {
   const bar = document.getElementById('cinema-controls');
   const play = document.getElementById('cinema-play');
@@ -173,6 +173,7 @@ export function createCinematicTour(world, camera, player, letterOverlay, {
   let choosing = false;
   let waitingForHeroes = true;
   let run;
+  const idleWaiters = [];
 
   function updateBar() {
     bar.hidden = !enabled || Boolean(run);
@@ -206,6 +207,7 @@ export function createCinematicTour(world, camera, player, letterOverlay, {
     player.clearInput();
     updateBar();
     onReturn();
+    for (const resolve of idleWaiters.splice(0)) resolve();
   }
 
   function applyPose(time) {
@@ -347,10 +349,17 @@ export function createCinematicTour(world, camera, player, letterOverlay, {
   }, { capture: true });
   window.addEventListener('pagehide', () => run?.recorder?.stop(false));
   updateBar();
-  void heroesReady.then(() => {
-    waitingForHeroes = false;
-    updateBar();
-  });
 
-  return { step, stop: finish, get isPlaying() { return Boolean(run); } };
+  return {
+    step,
+    stop: finish,
+    setHeroesReady() {
+      waitingForHeroes = false;
+      updateBar();
+    },
+    whenIdle() {
+      return run ? new Promise(resolve => idleWaiters.push(resolve)) : Promise.resolve();
+    },
+    get isPlaying() { return Boolean(run); },
+  };
 }
